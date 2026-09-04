@@ -35,11 +35,85 @@ def test_build_ollama_generate_payload_disables_thinking_for_qwen3():
     assert payload["think"] is False
 
 
+def test_build_ollama_generate_payload_disables_thinking_for_new_rag_models():
+    for model_name in ("qwen3.6:27b", "gemma4:12b", "granite4.2:8b"):
+        payload = rag_core.build_ollama_generate_payload(model_name, "Prompt")
+        assert payload["think"] is False
+
+
 def test_build_ollama_generate_payload_keeps_legacy_models_unchanged():
     payload = rag_core.build_ollama_generate_payload("phi3:mini", "Prompt")
     assert payload["model"] == "phi3:mini"
     assert payload["stream"] is False
     assert "think" not in payload
+
+
+def test_embedding_client_options_apply_retrieval_specific_prompts():
+    e5 = rag_core.get_embedding_client_options(
+        "intfloat/multilingual-e5-large", "cpu"
+    )
+    assert e5["encode_kwargs"] == {
+        "normalize_embeddings": True,
+        "prompt": "passage: ",
+    }
+    assert e5["query_encode_kwargs"] == {
+        "normalize_embeddings": True,
+        "prompt": "query: ",
+    }
+
+    qwen = rag_core.get_embedding_client_options(
+        "Qwen/Qwen3-Embedding-0.6B", "cuda"
+    )
+    assert qwen["query_encode_kwargs"]["prompt_name"] == "query"
+    assert qwen["model_kwargs"]["device"] == "cuda"
+
+    gemma = rag_core.get_embedding_client_options(
+        "google/embeddinggemma-300m", "cpu"
+    )
+    assert gemma["encode_kwargs"]["prompt"] == "title: none | text: "
+    assert gemma["query_encode_kwargs"]["prompt"] == "task: search result | query: "
+
+
+def test_embedding_client_options_enable_gte_remote_code():
+    options = rag_core.get_embedding_client_options(
+        "Alibaba-NLP/gte-multilingual-base", "cpu"
+    )
+
+    assert options["model_kwargs"]["trust_remote_code"] is True
+    assert options["encode_kwargs"]["normalize_embeddings"] is True
+    assert options["query_encode_kwargs"]["normalize_embeddings"] is True
+
+
+def test_persisted_index_metadata_tracks_model_and_adapter(monkeypatch, tmp_path):
+    monkeypatch.setattr(rag_core, "INDEX_PATH", tmp_path)
+    monkeypatch.setattr(rag_core, "INDEX_METADATA_FILE", tmp_path / "index.meta.json")
+    monkeypatch.setattr(rag_core, "_current_embed_model_name", "BAAI/bge-m3")
+
+    assert rag_core.persisted_index_matches_embedding_config() is False
+    rag_core.write_embedding_index_metadata()
+    assert rag_core.persisted_index_matches_embedding_config() is True
+
+    monkeypatch.setattr(
+        rag_core, "_current_embed_model_name", "Qwen/Qwen3-Embedding-0.6B"
+    )
+    assert rag_core.persisted_index_matches_embedding_config() is False
+
+
+def test_load_persisted_index_rejects_legacy_index_without_metadata(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "index.faiss").write_bytes(b"legacy")
+    monkeypatch.setattr(rag_core, "INDEX_PATH", tmp_path)
+    monkeypatch.setattr(rag_core, "INDEX_METADATA_FILE", tmp_path / "index.meta.json")
+    monkeypatch.setattr(rag_core, "needs_reindex", False)
+    monkeypatch.setattr(
+        rag_core,
+        "get_embeddings",
+        lambda: (_ for _ in ()).throw(AssertionError("must not load embeddings")),
+    )
+
+    assert rag_core.load_persisted_index() is False
+    assert rag_core.needs_reindex is True
 
 
 def test_build_answer_prompt_prioritizes_direct_answer_and_language():

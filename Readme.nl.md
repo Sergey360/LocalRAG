@@ -149,13 +149,17 @@ Dit project weerspiegelt de engineering trade-offs die ik belangrijk vind:
 
 Huidige releasegerichte defaults:
 
-- App-versie: `0.9.0`
+- App-versie: `0.10.0`
 - Standaard antwoordmodel: `qwen3.5:9b`
 - Embedding-model: `intfloat/multilingual-e5-large`
 - Windows host-documentpad: `C:\Temp\PDF`
 - Container-documentpad: `/hostfs/c/Temp/PDF`
 - App-URL: `http://localhost:7860`
 - API-docs: `http://localhost:7860/docs`
+
+Aanbevolen antwoordmodellen worden in de app met hardwareadvies getoond: `qwen3.5:4b` (licht), `qwen3.5:9b` (gebalanceerde standaard), `gemma4:12b` (kwaliteit), `granite4.2:8b` (experimentele RAG) en `qwen3.6:27b` (experimenteel werkstation). Eerder geinstalleerde Ollama-modellen blijven selecteerbaar.
+
+De embeddingcatalogus bevat `intfloat/multilingual-e5-large` (stabiele standaard), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B` en optioneel `google/embeddinggemma-300m`. Een ander model of een nieuwe adapterversie bouwt de FAISS-index opnieuw op; voor EmbeddingGemma moet ook de Hugging Face-licentie worden geaccepteerd.
 
 ## Snelle Start
 
@@ -214,7 +218,7 @@ De app toont het hostpad in de UI, terwijl de container het gemapte interne pad 
 
 | Variabele | Doel | Standaard |
 | --- | --- | --- |
-| `APP_VERSION` | Applicatieversie in UI en API | `0.9.0` |
+| `APP_VERSION` | Applicatieversie in UI en API | `0.10.0` |
 | `LLM_MODEL` | Standaard Ollama-model voor antwoorden | `qwen3.5:9b` |
 | `EMBED_MODEL` | Embedding-model | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Host-root die in de container wordt gemount | `C:/` |

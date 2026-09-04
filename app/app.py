@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import importlib
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List
@@ -32,9 +33,11 @@ HOST_DOCS_PATH_RAW = os.environ.get("HOST_DOCS_PATH") or ""
 HOST_FS_ROOT = os.environ.get("HOST_FS_ROOT", "C:/").strip().replace("\\", "/")
 HOST_FS_MOUNT = Path(os.environ.get("HOST_FS_MOUNT", "/hostfs/c")).resolve()
 APP_STATE_FILE = INDEX_PATH / "app_state.json"
+INDEX_METADATA_FILE = INDEX_PATH / "index.meta.json"
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
 DEFAULT_LLM_MODEL = "qwen3.5:9b"
 DEFAULT_EMBED_MODEL = "intfloat/multilingual-e5-large"
+EMBEDDING_ADAPTER_VERSION = 2
 
 LLM_MODEL_NAME = (
     os.environ.get("LLM_MODEL")
@@ -47,6 +50,10 @@ DEFAULT_MODEL = LLM_MODEL_NAME
 MODEL_PREFERENCE_ORDER = [
     LLM_MODEL_NAME,
     DEFAULT_LLM_MODEL,
+    "qwen3.5:4b",
+    "gemma4:12b",
+    "granite4.2:8b",
+    "qwen3.6:27b",
     "qwen3:14b",
     "gemma3:12b",
     "qwen2.5:14b",
@@ -63,7 +70,7 @@ EMBED_MODEL_NAME = (
 
 DEFAULT_TOP_K = int(os.environ.get("TOP_K", "8"))
 MAX_CONTEXT_DISPLAY_CHARS = int(os.environ.get("MAX_CONTEXT_DISPLAY_CHARS", "2000"))
-NON_THINKING_MODEL_PREFIXES = ("qwen3",)
+NON_THINKING_MODEL_PREFIXES = ("qwen3", "gemma4", "granite4.2")
 MIN_VECTOR_CANDIDATES = int(os.environ.get("MIN_VECTOR_CANDIDATES", "40"))
 MAX_VECTOR_CANDIDATES = int(os.environ.get("MAX_VECTOR_CANDIDATES", "120"))
 MIN_LEXICAL_TERM_LEN = int(os.environ.get("MIN_LEXICAL_TERM_LEN", "2"))
@@ -188,6 +195,52 @@ SUPPORTED_EXTENSIONS = {
     ".yml",
     ".yaml",
 }
+_ollama_request_id_provider = None
+_ollama_request_observer = None
+
+
+def set_ollama_request_id_provider(provider) -> None:
+    global _ollama_request_id_provider
+    _ollama_request_id_provider = provider
+
+
+def set_ollama_request_observer(observer) -> None:
+    global _ollama_request_observer
+    _ollama_request_observer = observer
+
+
+def get_ollama_request_headers() -> dict[str, str] | None:
+    if _ollama_request_id_provider is None:
+        return None
+    try:
+        request_id = str(_ollama_request_id_provider() or "").strip()
+    except Exception:
+        request_id = ""
+    if not request_id:
+        return None
+    return {"X-Request-ID": request_id}
+
+
+def observe_ollama_request(
+    endpoint: str,
+    outcome: str,
+    duration_seconds: float,
+    *,
+    model_name: str = "",
+    error_type: str = "",
+) -> None:
+    if _ollama_request_observer is None:
+        return
+    try:
+        _ollama_request_observer(
+            endpoint,
+            outcome,
+            duration_seconds,
+            model_name=model_name,
+            error_type=error_type,
+        )
+    except Exception:
+        return
 
 # -------------------- i18n --------------------
 
@@ -237,7 +290,7 @@ def resolve_docs_paths(raw_value: str | None = None) -> tuple[Path, str]:
     return Path(candidate).expanduser().resolve(), _display_host_path(candidate)
 
 
-def load_runtime_state() -> Dict[str, str]:
+def load_runtime_state() -> Dict[str, Any]:
     if not APP_STATE_FILE.exists():
         return {}
     try:
@@ -253,6 +306,8 @@ def save_runtime_state() -> None:
     payload = {
         "docs_path_display": _current_docs_path_display,
         "embedding_model": _current_embed_model_name,
+        "embedding_adapter_version": EMBEDDING_ADAPTER_VERSION,
+        "prepared_embedding_models": sorted(_prepared_embedding_models),
     }
     APP_STATE_FILE.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -266,6 +321,11 @@ _initial_docs_value = str(
 )
 DOCS_PATH, DOCS_PATH_DISPLAY = resolve_docs_paths(_initial_docs_value)
 _current_embed_model_name = str(_initial_state.get("embedding_model") or EMBED_MODEL_NAME).strip()
+_prepared_embedding_models = {
+    str(item).strip()
+    for item in (_initial_state.get("prepared_embedding_models") or [])
+    if str(item).strip()
+}
 _current_docs_path = DOCS_PATH
 _current_docs_path_display = DOCS_PATH_DISPLAY
 
@@ -300,6 +360,10 @@ def get_default_embedding_model_name() -> str:
     return EMBED_MODEL_NAME
 
 
+def normalize_embedding_model_name(raw_value: str | None) -> str:
+    return str(raw_value or "").strip()
+
+
 def get_embedding_runtime_info() -> Dict[str, object]:
     info: Dict[str, object] = {
         "device": "cpu",
@@ -308,6 +372,7 @@ def get_embedding_runtime_info() -> Dict[str, object]:
         "cuda_device_name": "",
         "model_loaded": False,
         "model_device": "",
+        "adapter_version": EMBEDDING_ADAPTER_VERSION,
     }
     try:
         import torch
@@ -363,7 +428,7 @@ def get_loaded_embedding_device() -> str:
 
 
 def clear_persisted_index() -> None:
-    for filename in ("index.faiss", "index.pkl"):
+    for filename in ("index.faiss", "index.pkl", INDEX_METADATA_FILE.name):
         target = INDEX_PATH / filename
         try:
             target.unlink()
@@ -375,6 +440,168 @@ def clear_cached_embeddings() -> None:
     global _cached_embeddings
     with embeddings_lock:
         _cached_embeddings = None
+
+
+def remember_prepared_embedding_model(raw_value: str) -> str:
+    model_name = normalize_embedding_model_name(raw_value)
+    if not model_name:
+        raise ValueError("Embedding model name is required.")
+    _prepared_embedding_models.add(model_name)
+    save_runtime_state()
+    return model_name
+
+
+def _resolve_embedding_local_path(raw_value: str) -> Path | None:
+    candidate = normalize_embedding_model_name(raw_value)
+    if not candidate:
+        return None
+    path = Path(candidate).expanduser()
+    if path.exists():
+        return path.resolve()
+    return None
+
+
+def _directory_has_embedding_artifacts(path: Path) -> bool:
+    markers = (
+        "modules.json",
+        "sentence_bert_config.json",
+        "config_sentence_transformers.json",
+        "1_Pooling/config.json",
+    )
+    return any((path / marker).exists() for marker in markers)
+
+
+def _scan_cached_embedding_models() -> set[str]:
+    try:
+        from huggingface_hub import scan_cache_dir
+
+        cache_info = scan_cache_dir()
+    except Exception:
+        return set()
+
+    cached: set[str] = set()
+    for repo in getattr(cache_info, "repos", []) or []:
+        repo_id = str(getattr(repo, "repo_id", "") or "").strip()
+        if not repo_id:
+            continue
+        for revision in getattr(repo, "revisions", []) or []:
+            snapshot_path = getattr(revision, "snapshot_path", None)
+            if snapshot_path and _directory_has_embedding_artifacts(Path(snapshot_path)):
+                cached.add(repo_id)
+                break
+    return cached
+
+
+def is_embedding_model_available_locally(raw_value: str) -> bool:
+    model_name = normalize_embedding_model_name(raw_value)
+    if not model_name:
+        return False
+    if _resolve_embedding_local_path(model_name):
+        return True
+    if model_name in _prepared_embedding_models:
+        return True
+    return model_name in _scan_cached_embedding_models()
+
+
+def list_available_embedding_models() -> list[dict[str, str]]:
+    names = set(_prepared_embedding_models)
+    names.update(_scan_cached_embedding_models())
+
+    current_model = normalize_embedding_model_name(get_embedding_model_name())
+    if current_model and is_embedding_model_available_locally(current_model):
+        names.add(current_model)
+
+    available: list[dict[str, str]] = []
+    for model_name in sorted(names, key=str.lower):
+        local_path = _resolve_embedding_local_path(model_name)
+        available.append(
+            {
+                "name": model_name,
+                "source": "local_path" if local_path else "cache",
+                "path": str(local_path) if local_path else "",
+            }
+        )
+    return available
+
+
+def get_embedding_client_options(model_name: str, device: str) -> Dict[str, Any]:
+    normalized = normalize_embedding_model_name(model_name)
+    model_kwargs: Dict[str, Any] = {"device": device}
+    encode_kwargs: Dict[str, Any] = {"normalize_embeddings": True}
+    query_encode_kwargs: Dict[str, Any] = {"normalize_embeddings": True}
+
+    if normalized == "intfloat/multilingual-e5-large":
+        encode_kwargs["prompt"] = "passage: "
+        query_encode_kwargs["prompt"] = "query: "
+    elif normalized == "Qwen/Qwen3-Embedding-0.6B":
+        query_encode_kwargs["prompt_name"] = "query"
+    elif normalized == "Alibaba-NLP/gte-multilingual-base":
+        model_kwargs["trust_remote_code"] = True
+    elif normalized == "google/embeddinggemma-300m":
+        encode_kwargs["prompt"] = "title: none | text: "
+        query_encode_kwargs["prompt"] = "task: search result | query: "
+
+    return {
+        "model_name": normalized,
+        "model_kwargs": model_kwargs,
+        "encode_kwargs": encode_kwargs,
+        "query_encode_kwargs": query_encode_kwargs,
+    }
+
+
+def _build_embeddings_client(model_name: str) -> HuggingFaceEmbeddings:
+    import torch
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    return HuggingFaceEmbeddings(**get_embedding_client_options(model_name, device))
+
+
+def get_embedding_index_metadata() -> Dict[str, Any]:
+    return {
+        "embedding_model": get_embedding_model_name(),
+        "embedding_adapter_version": EMBEDDING_ADAPTER_VERSION,
+    }
+
+
+def write_embedding_index_metadata() -> None:
+    INDEX_PATH.mkdir(parents=True, exist_ok=True)
+    INDEX_METADATA_FILE.write_text(
+        json.dumps(get_embedding_index_metadata(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def persisted_index_matches_embedding_config() -> bool:
+    if not INDEX_METADATA_FILE.exists():
+        return False
+    try:
+        metadata = json.loads(INDEX_METADATA_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        logging.warning("Failed to read vector index metadata from %s", INDEX_METADATA_FILE)
+        return False
+    return metadata == get_embedding_index_metadata()
+
+
+def prepare_embedding_model_artifact(raw_value: str) -> dict[str, object]:
+    global _cached_embeddings
+
+    model_name = normalize_embedding_model_name(raw_value)
+    if not model_name:
+        raise ValueError("Embedding model name is required.")
+
+    embeddings = _build_embeddings_client(model_name)
+    vector = embeddings.embed_query("embedding health check")
+    remember_prepared_embedding_model(model_name)
+
+    if model_name == get_embedding_model_name():
+        with embeddings_lock:
+            _cached_embeddings = embeddings
+
+    return {
+        "model": model_name,
+        "vector_size": len(vector) if hasattr(vector, "__len__") else 0,
+        "model_device": get_loaded_embedding_device(),
+    }
 
 
 def set_docs_path(raw_value: str) -> str:
@@ -1482,13 +1709,7 @@ def get_embeddings():
             return _cached_embeddings
     current_embedding_model = get_embedding_model_name()
     try:
-        import torch
-
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        embeddings = HuggingFaceEmbeddings(
-            model_name=current_embedding_model,
-            model_kwargs={"device": device},
-        )
+        embeddings = _build_embeddings_client(current_embedding_model)
     except Exception as exc:
         logging.exception("Failed to load embeddings: %s", exc)
         raise RuntimeError(
@@ -1496,6 +1717,7 @@ def get_embeddings():
             "Download it before running (for offline use run once with internet) "
             "or set EMBED_MODEL (or EMBEDDINGS_MODEL_NAME) to a local path."
         ) from exc
+    remember_prepared_embedding_model(current_embedding_model)
     with embeddings_lock:
         _cached_embeddings = embeddings
     return embeddings
@@ -1557,6 +1779,7 @@ def build_vectorstore():
     try:
         INDEX_PATH.mkdir(parents=True, exist_ok=True)
         vectordb.save_local(str(INDEX_PATH))
+        write_embedding_index_metadata()
     except Exception as exc:
         logging.exception("Failed to persist vector store: %s", exc)
         return (
@@ -1571,6 +1794,14 @@ def load_persisted_index() -> bool:
     global vectordb, needs_reindex, indexed_file_count
 
     if not (INDEX_PATH / "index.faiss").exists():
+        return False
+    if not persisted_index_matches_embedding_config():
+        logging.info(
+            "Persisted index metadata does not match embedding model %s adapter v%s; rebuilding",
+            get_embedding_model_name(),
+            EMBEDDING_ADAPTER_VERSION,
+        )
+        needs_reindex = True
         return False
     try:
         embeddings = get_embeddings()
@@ -1951,13 +2182,31 @@ def ollama_chat(
         role_prompt=role_prompt,
     )
     payload = build_ollama_generate_payload(model_name, prompt)
+    started = time.perf_counter()
+    outcome = "failure"
+    error_type = ""
     try:
-        r = requests.post(f"{OLLAMA_BASE_URL}/api/generate", json=payload, timeout=300)
+        request_kwargs = {"json": payload, "timeout": 300}
+        request_headers = get_ollama_request_headers()
+        if request_headers:
+            request_kwargs["headers"] = request_headers
+        r = requests.post(f"{OLLAMA_BASE_URL}/api/generate", **request_kwargs)
         r.raise_for_status()
-        return r.json().get("response", "[No response from LLM]")
+        payload = r.json()
+        outcome = "success"
+        return payload.get("response", "[No response from LLM]")
     except Exception as exc:
+        error_type = type(exc).__name__
         logging.error("Ollama request error: %s", exc)
         return f"[Ollama request error: {exc}]"
+    finally:
+        observe_ollama_request(
+            "/api/generate",
+            outcome,
+            time.perf_counter() - started,
+            model_name=model_name,
+            error_type=error_type,
+        )
 
 
 def repair_answer_language(
@@ -1976,13 +2225,31 @@ def repair_answer_language(
         role_prompt=role_prompt,
     )
     payload = build_ollama_generate_payload(model_name, prompt)
+    started = time.perf_counter()
+    outcome = "failure"
+    error_type = ""
     try:
-        r = requests.post(f"{OLLAMA_BASE_URL}/api/generate", json=payload, timeout=300)
+        request_kwargs = {"json": payload, "timeout": 300}
+        request_headers = get_ollama_request_headers()
+        if request_headers:
+            request_kwargs["headers"] = request_headers
+        r = requests.post(f"{OLLAMA_BASE_URL}/api/generate", **request_kwargs)
         r.raise_for_status()
-        return r.json().get("response", draft_answer)
+        payload = r.json()
+        outcome = "success"
+        return payload.get("response", draft_answer)
     except Exception as exc:
+        error_type = type(exc).__name__
         logging.error("Ollama repair error: %s", exc)
         return draft_answer
+    finally:
+        observe_ollama_request(
+            "/api/generate",
+            outcome,
+            time.perf_counter() - started,
+            model_name=model_name,
+            error_type=error_type,
+        )
 
 
 ROMAN_CLASS_MAP = {
@@ -2364,13 +2631,29 @@ def get_default_model(models: List[str] | None = None) -> str:
 
 
 def get_ollama_models() -> List[str]:
+    started = time.perf_counter()
+    outcome = "failure"
+    error_type = ""
     try:
-        r = requests.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=10)
+        r = requests.get(
+            f"{OLLAMA_BASE_URL}/api/tags",
+            headers=get_ollama_request_headers(),
+            timeout=10,
+        )
         r.raise_for_status()
         models = [m.get("name") for m in r.json().get("models", []) if m.get("name")]
+        outcome = "success"
     except Exception as exc:
+        error_type = type(exc).__name__
         logging.error("Failed to fetch Ollama models: %s", exc)
         return []
+    finally:
+        observe_ollama_request(
+            "/api/tags",
+            outcome,
+            time.perf_counter() - started,
+            error_type=error_type,
+        )
     return unique_preserve_order(models)
 
 

@@ -135,6 +135,12 @@ This project reflects the engineering tradeoffs I care about:
 - `Pragmatic release discipline`: tests, smoke, eval, and quality gates all matter.
 - `Real-world retrieval quality`: mixed corpora and imperfect OCR are first-class constraints, not edge cases.
 
+## Project Profile
+
+The Stage 01 initiation profile, mono-repository topology confirmation, public
+delivery model, and local workspace target are recorded in
+[`docs/initiation.md`](docs/initiation.md).
+
 ## Highlights
 
 - Local Q&A over PDF, DOCX, TXT, Markdown, HTML, JSON, CSV, YAML, and source code files.
@@ -149,13 +155,17 @@ This project reflects the engineering tradeoffs I care about:
 
 Current release-oriented defaults:
 
-- App version: `0.9.0`
+- App version: `0.10.0`
 - Default answer model: `qwen3.5:9b`
 - Embedding model: `intfloat/multilingual-e5-large`
 - Windows host documents path: `C:\Temp\PDF`
 - Container documents path: `/hostfs/c/Temp/PDF`
 - App URL: `http://localhost:7860`
 - API docs: `http://localhost:7860/docs`
+
+Recommended answer models are shown in the app with hardware guidance: `qwen3.5:4b` (light), `qwen3.5:9b` (balanced default), `gemma4:12b` (quality), `granite4.2:8b` (experimental RAG), and `qwen3.6:27b` (experimental workstation). Older installed Ollama models remain selectable.
+
+The embedding catalog includes `intfloat/multilingual-e5-large` (stable default), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B`, and optional `google/embeddinggemma-300m`. Changing the model or embedding adapter rebuilds the FAISS index; EmbeddingGemma also requires accepting its Hugging Face license.
 
 ## Quick Start
 
@@ -214,7 +224,7 @@ The app displays the host path in the UI, while the container uses the mapped in
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `APP_VERSION` | Application version shown in UI and API | `0.9.0` |
+| `APP_VERSION` | Application version shown in UI and API | `0.10.0` |
 | `LLM_MODEL` | Default Ollama model for answers | `qwen3.5:9b` |
 | `EMBED_MODEL` | Embedding model | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Host root mounted into the container | `C:/` |
@@ -258,6 +268,7 @@ The development pipeline also includes a live quality-gate step for a running re
 - `GET /api/status` — index status
 - `GET /api/health` — liveness and readiness JSON
 - `GET /api/meta` — version and runtime metadata
+- `GET /metrics` — Prometheus text metrics for requests, RAG queries, index state, reindex jobs, and Ollama calls
 - `GET /api/models` — installed model list
 - `POST /api/reindex` — trigger reindex
 - `GET /docs` — Swagger UI
@@ -281,5 +292,3 @@ MIT
 Sergey360
 
 - GitHub: <https://github.com/Sergey360/LocalRAG>
-
-

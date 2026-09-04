@@ -149,13 +149,17 @@ flowchart LR
 
 当前面向发布的默认值：
 
-- 应用版本：`0.9.0`
+- 应用版本：`0.10.0`
 - 默认回答模型：`qwen3.5:9b`
 - Embedding 模型：`intfloat/multilingual-e5-large`
 - Windows 主机文档路径：`C:\Temp\PDF`
 - 容器内文档路径：`/hostfs/c/Temp/PDF`
 - 应用地址：`http://localhost:7860`
 - API 文档：`http://localhost:7860/docs`
+
+应用会按硬件配置展示推荐回答模型：`qwen3.5:4b`（轻量）、`qwen3.5:9b`（均衡默认）、`gemma4:12b`（高质量）、`granite4.2:8b`（实验性 RAG）和 `qwen3.6:27b`（实验性工作站）。之前安装的 Ollama 模型仍可选择。
+
+嵌入模型目录包含 `intfloat/multilingual-e5-large`（稳定默认）、`BAAI/bge-m3`、`Alibaba-NLP/gte-multilingual-base`、`Qwen/Qwen3-Embedding-0.6B` 和可选的 `google/embeddinggemma-300m`。更换模型或适配器版本会重新构建 FAISS 索引；EmbeddingGemma 还要求先接受 Hugging Face 许可证。
 
 ## 快速开始
 
@@ -214,7 +218,7 @@ flowchart LR
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
-| `APP_VERSION` | 在 UI 和 API 中显示的版本号 | `0.9.0` |
+| `APP_VERSION` | 在 UI 和 API 中显示的版本号 | `0.10.0` |
 | `LLM_MODEL` | 默认 Ollama 回答模型 | `qwen3.5:9b` |
 | `EMBED_MODEL` | Embedding 模型 | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | 挂载到容器中的主机根目录 | `C:/` |

@@ -149,13 +149,17 @@ flowchart LR
 
 ברירות המחדל הנוכחיות המכוונות לריליס:
 
-- גרסת האפליקציה: `0.9.0`
+- גרסת האפליקציה: `0.10.0`
 - מודל ברירת מחדל לתשובות: `qwen3.5:9b`
 - מודל embeddings: `intfloat/multilingual-e5-large`
 - נתיב מסמכים ב-Windows host: `C:\Temp\PDF`
 - נתיב מסמכים בתוך הקונטיינר: `/hostfs/c/Temp/PDF`
 - כתובת האפליקציה: `http://localhost:7860`
 - תיעוד API: `http://localhost:7860/docs`
+
+המודלים המומלצים לתשובות מוצגים באפליקציה עם הנחיות חומרה: `qwen3.5:4b` (קל), `qwen3.5:9b` (ברירת מחדל מאוזנת), `gemma4:12b` (איכות), `granite4.2:8b` (RAG ניסיוני) ו-`qwen3.6:27b` (תחנת עבודה ניסיונית). מודלים ישנים יותר שכבר הותקנו ב-Ollama נשארים זמינים לבחירה.
+
+קטלוג ה-embeddings כולל את `intfloat/multilingual-e5-large` (ברירת מחדל יציבה), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B` ואת `google/embeddinggemma-300m` כאפשרות. שינוי המודל או גרסת המתאם בונה מחדש את אינדקס FAISS; EmbeddingGemma דורש גם אישור של רישיון Hugging Face.
 
 ## התחלה מהירה
 
@@ -214,7 +218,7 @@ flowchart LR
 
 | משתנה | תפקיד | ברירת מחדל |
 | --- | --- | --- |
-| `APP_VERSION` | גרסת האפליקציה ב-UI וב-API | `0.9.0` |
+| `APP_VERSION` | גרסת האפליקציה ב-UI וב-API | `0.10.0` |
 | `LLM_MODEL` | מודל Ollama ברירת מחדל לתשובות | `qwen3.5:9b` |
 | `EMBED_MODEL` | מודל embeddings | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | שורש host שממופה לקונטיינר | `C:/` |

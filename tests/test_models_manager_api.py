@@ -10,8 +10,10 @@ client = TestClient(main.app)
 @pytest.fixture(autouse=True)
 def reset_model_state():
     main.reset_model_pull_state()
+    main.reset_embedding_model_pull_state()
     yield
     main.reset_model_pull_state()
+    main.reset_embedding_model_pull_state()
 
 
 def test_models_data_returns_installed_and_recommended(monkeypatch):
@@ -41,8 +43,33 @@ def test_models_data_returns_installed_and_recommended(monkeypatch):
     payload = resp.json()
     assert payload['ok'] is True
     assert payload['installed'][0]['name'] == 'phi3:mini'
-    assert any(item['name'] == 'qwen3:8b' for item in payload['recommended'])
+    recommended = {item['name']: item for item in payload['recommended']}
+    assert set(recommended) == {
+        'qwen3.5:4b',
+        'qwen3.5:9b',
+        'gemma4:12b',
+        'granite4.2:8b',
+        'qwen3.6:27b',
+    }
+    assert recommended['qwen3.5:9b']['status'] == 'stable'
+    assert recommended['qwen3.5:9b']['download_size'] == '6.6 GB'
+    assert recommended['qwen3.6:27b']['status'] == 'experimental'
+    assert recommended['granite4.2:8b']['language_note']
     assert payload['pull']['status'] == 'idle'
+
+
+def test_embedding_catalog_includes_modern_candidates(monkeypatch):
+    monkeypatch.setattr(main, 'is_embedding_model_available_locally', lambda _: False)
+
+    recommended = {
+        item['name']: item
+        for item in main.get_recommended_embedding_models(lambda key: key)
+    }
+
+    assert 'Qwen/Qwen3-Embedding-0.6B' in recommended
+    assert recommended['Qwen/Qwen3-Embedding-0.6B']['context_window'] == '32K'
+    assert recommended['Qwen/Qwen3-Embedding-0.6B']['status'] == 'experimental'
+    assert recommended['google/embeddinggemma-300m']['license_ack_required'] is True
 
 
 def test_models_pull_endpoint_starts_job(monkeypatch):
@@ -117,3 +144,151 @@ def test_models_pull_endpoint_rejects_invalid_name(monkeypatch):
     payload = resp.json()
     assert payload['ok'] is False
     assert 'valid model name' in payload['message']
+
+
+def test_models_pull_endpoint_translates_not_found_error(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        'start_model_pull',
+        lambda model_name: {
+            'ok': False,
+            'message': 'pull model manifest: file does not exist',
+            'model': model_name,
+        },
+    )
+    monkeypatch.setattr(
+        main,
+        'build_model_manager_payload',
+        lambda t_local: {
+            'ok': True,
+            'installed': [],
+            'default_model': '',
+            'recommended': [],
+            'pull': {'active': False, 'model': 'google/translategemma-12b-it', 'status': 'error', 'label': 'Model download failed.'},
+        },
+    )
+
+    resp = client.post('/api/models/pull', json={'model': 'google/translategemma-12b-it'})
+
+    assert resp.status_code == 400
+    payload = resp.json()
+    assert payload['ok'] is False
+    assert 'not found in the Ollama library' in payload['message']
+
+
+def test_models_pull_status_translates_not_found_error():
+    main.reset_model_pull_state()
+    main.update_model_pull_state(
+        active=False,
+        model='google/translategemma-12b-it',
+        status='error',
+        error='pull model manifest: file does not exist',
+    )
+
+    resp = client.get('/api/models/pull_status')
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload['pull']['status'] == 'error'
+    assert 'not found in the Ollama library' in payload['pull']['label']
+
+
+def test_embedding_models_data_returns_available_and_recommended(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        'list_available_embedding_models',
+        lambda: [{'name': 'BAAI/bge-m3', 'source': 'cache', 'path': ''}],
+    )
+    monkeypatch.setattr(
+        main,
+        'get_recommended_embedding_models',
+        lambda t_local: [
+            {'name': 'intfloat/multilingual-e5-large', 'summary': 'Baseline', 'available': True},
+            {'name': 'Alibaba-NLP/gte-multilingual-base', 'summary': 'Alt', 'available': False},
+        ],
+    )
+
+    resp = client.get('/api/embedding-models/data')
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload['ok'] is True
+    assert payload['available'][0]['name'] == 'BAAI/bge-m3'
+    assert payload['recommended'][0]['name'] == 'intfloat/multilingual-e5-large'
+    assert payload['pull']['status'] == 'idle'
+
+
+def test_embedding_models_pull_endpoint_starts_job(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        'start_embedding_model_pull',
+        lambda model_name: {'ok': True, 'message': 'prepare_started', 'model': model_name},
+    )
+    monkeypatch.setattr(
+        main,
+        'build_embedding_model_manager_payload',
+        lambda t_local: {
+            'ok': True,
+            'available': [],
+            'current_model': 'intfloat/multilingual-e5-large',
+            'default_model': 'intfloat/multilingual-e5-large',
+            'recommended': [],
+            'runtime': {'device': 'cuda'},
+            'pull': {'active': True, 'model': 'Alibaba-NLP/gte-multilingual-base', 'status': 'starting', 'label': 'Preparing embedding model...'},
+        },
+    )
+
+    resp = client.post('/api/embedding-models/pull', json={'embedding_model': 'Alibaba-NLP/gte-multilingual-base'})
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload['ok'] is True
+    assert 'Alibaba-NLP/gte-multilingual-base' in payload['message']
+    assert payload['pull']['active'] is True
+
+
+def test_embedding_models_pull_endpoint_rejects_invalid_name(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        'build_embedding_model_manager_payload',
+        lambda t_local: {
+            'ok': True,
+            'available': [],
+            'current_model': 'intfloat/multilingual-e5-large',
+            'default_model': 'intfloat/multilingual-e5-large',
+            'recommended': [],
+            'runtime': {'device': 'cpu'},
+            'pull': {'active': False, 'model': '', 'status': 'idle', 'label': 'No active embedding model preparation.'},
+        },
+    )
+
+    resp = client.post('/api/embedding-models/pull', json={'embedding_model': '   '})
+
+    assert resp.status_code == 400
+    payload = resp.json()
+    assert payload['ok'] is False
+
+
+def test_ollama_pull_worker_marks_error_from_stream_event(monkeypatch):
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self, decode_unicode=True):
+            yield '{"status":"pulling manifest"}'
+            yield '{"error":"pull model manifest: file does not exist"}'
+
+    monkeypatch.setattr(main.requests, 'post', lambda *args, **kwargs: FakeResponse())
+
+    main.reset_model_pull_state()
+    main._pull_model_worker('google/translategemma-12b-it')
+
+    state = main.get_model_pull_state()
+    assert state['status'] == 'error'
+    assert 'file does not exist' in state['error']
