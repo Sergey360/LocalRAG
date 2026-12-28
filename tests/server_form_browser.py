@@ -1010,6 +1010,27 @@ def test_web_model_api_unavailable_and_refresh(monkeypatch, web_settings):
 
 
 @pytest.mark.parametrize("web_settings", ["ru"], indirect=True)
+def test_web_gemma_defaults_and_optional_qwen4(web_settings, monkeypatch):
+    page, _ = web_settings
+    light, workstation = "gemma4:e4b-it-qat", "qwen4:35b-a3b"
+    monkeypatch.setattr(main, "get_ollama_models", lambda: [workstation, light, "qwen3.5:9b", MODEL])
+    page.reload(wait_until="networkidle")
+    expect(page.locator("#model")).to_have_value("gemma4:12b-it-qat")
+    for selected in (light, workstation):
+        open_settings(page, "models")
+        page.locator("[data-model-section=answer]").click()
+        if selected == light:
+            page.locator("#answer-catalog summary").click()
+            cards = page.locator("#recommended-models-list .model-card")
+            expect(cards.nth(0).locator("code")).to_have_text("gemma4:12b-it-qat")
+            expect(cards.nth(1).locator("code")).to_have_text(light)
+            expect(cards.filter(has_text=workstation)).to_have_count(1)
+        page.locator(f'[data-model-action="set-default-model"][data-model-name="{selected}"]').click()
+        page.reload(wait_until="networkidle")
+        expect(page.locator("#model")).to_have_value(selected)
+
+
+@pytest.mark.parametrize("web_settings", ["ru"], indirect=True)
 def test_web_settings_focus_and_catalog_navigation(web_settings):
     page, posts = web_settings
     page.set_viewport_size({"width": 390, "height": 844})

@@ -29,7 +29,7 @@ SUITE_DATA = (
     "eval/benchmarks/rag_eval_extended.v2.manifest.json",
     "eval/benchmarks/rag_eval_extended.v3.json", "eval/benchmarks/rag_eval_extended.v3.manifest.json",
     "Readme.md", "Readme.ru.md", "Readme.nl.md", "Readme.he.md", "Readme.zh.md", "RELEASE.md",
-    "RELEASE_NOTES_v0.11.0.md", "assets/screenshots/localrag-home-en.png", "config/client.example.json",
+    "RELEASE_NOTES_v0.11.1.md", "assets/screenshots/localrag-home-en.png", "config/client.example.json",
     "docs/server-api-cli-concept.ru.md", "docs/server/api-v1-contract.md", "docs/server/linux-nas.ru.md",
     "docs/server/server-v1-evaluation.md", "docs/server/web-v2-evaluation.md",
     "docs/server/benchmark-v2-contract.md", "docs/server/publication-readiness.md",

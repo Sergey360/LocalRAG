@@ -148,15 +148,15 @@ Dit project weerspiegelt de engineering trade-offs die ik belangrijk vind:
 
 Huidige releasegerichte defaults:
 
-- App-versie: `0.11.0`
-- Standaard antwoordmodel: `qwen3.5:9b`
+- App-versie: `0.11.1`
+- Standaard antwoordmodel: `gemma4:12b-it-qat`
 - Embedding-model: `intfloat/multilingual-e5-large`
 - Windows host-documentpad: `C:\Temp\PDF`
 - Container-documentpad: `/hostfs/c/Temp/PDF`
 - App-URL: `http://localhost:7860`
 - API-docs: `http://localhost:7860/docs`
 
-Het standaardmodel voor antwoorden is `qwen3.5:9b`. Kies `qwen3.5:4b` voor een kleinere download. De catalogus bevat ook `gemma4:12b`, `granite4.2:8b` en twee modellen voor werkstations, [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) en [Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB). Eerder geïnstalleerde modellen blijven beschikbaar.
+Nieuwe installaties gebruiken [Gemma 4 12B QAT](https://ollama.com/library/gemma4:12b-it-qat) (download van 7,2 GB). Voor een minder krachtige pc kies je [Gemma 4 E4B QAT](https://ollama.com/library/gemma4:e4b-it-qat) (6,1 GB). Zet daarvoor `LLM_MODEL=gemma4:e4b-it-qat` in `.env` voordat je Web start. [Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB) en [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) blijven beschikbaar voor werkstations. Bij een update blijft je ingestelde model behouden.
 
 Voor Web met Qwen 4 zet je `LLM_MODEL=qwen4:35b-a3b` in `.env` voordat je Compose start. Heb je de Ollama-versie vastgelegd, gebruik dan `OLLAMA_TAG=0.40.26`. Web downloadt het gekozen lokale model. Je kunt Qwen 4 ook later via Modellen downloaden en als standaard instellen. Zie de [pc-handleiding](docs/server/linux-nas.ru.md#выбор-модели-ответов) voor Server.
 
@@ -242,8 +242,8 @@ De app toont het hostpad in de UI, terwijl de container het gemapte interne pad 
 
 | Variabele | Doel | Standaard |
 | --- | --- | --- |
-| `APP_VERSION` | Applicatieversie in UI en API | `0.11.0` |
-| `LLM_MODEL` | Standaardmodel voor antwoorden | `qwen3.5:9b` |
+| `APP_VERSION` | Applicatieversie in UI en API | `0.11.1` |
+| `LLM_MODEL` | Standaardmodel voor antwoorden | `gemma4:12b-it-qat` |
 | `EMBED_MODEL` | Embedding-model | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Host-root die in de container wordt gemount | `C:/` |
 | `HOST_FS_MOUNT` | Mountpoint in de container | `/hostfs/c` |

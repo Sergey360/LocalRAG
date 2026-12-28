@@ -153,17 +153,17 @@ and deployment options.
 
 ## Default Runtime for This Project
 
-Current release-oriented defaults:
+Defaults for a new installation:
 
-- App version: `0.11.0`
-- Default answer model: `qwen3.5:9b`
+- App version: `0.11.1`
+- Default answer model: `gemma4:12b-it-qat`
 - Embedding model: `intfloat/multilingual-e5-large`
 - Windows host documents path: `C:\Temp\PDF`
 - Container documents path: `/hostfs/c/Temp/PDF`
 - App URL: `http://localhost:7860`
 - API docs: `http://localhost:7860/docs`
 
-The default answer model is `qwen3.5:9b`. For a smaller download choose `qwen3.5:4b`. The catalog also offers `gemma4:12b`, `granite4.2:8b` and two workstation options, [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) and [Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB). Previously installed models remain selectable.
+New installations use [Gemma 4 12B QAT](https://ollama.com/library/gemma4:12b-it-qat) (7.2 GB download). For a less powerful PC, set `LLM_MODEL=gemma4:e4b-it-qat` in `.env` before starting Web. [Gemma 4 E4B QAT](https://ollama.com/library/gemma4:e4b-it-qat) is a 6.1 GB download. [Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB) and [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) remain optional. Existing installations keep their configured model.
 
 To start Web with Qwen 4, set `LLM_MODEL=qwen4:35b-a3b` in `.env` before starting Compose. If you pinned Ollama, set `OLLAMA_TAG=0.40.26`. Web downloads the selected local model. You can also download Qwen 4 later under Models and set it as your default. For Server see the [PC guide](docs/server/linux-nas.ru.md#выбор-модели-ответов).
 
@@ -249,8 +249,8 @@ The app displays the host path in the UI, while the container uses the mapped in
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `APP_VERSION` | Application version shown in UI and API | `0.11.0` |
-| `LLM_MODEL` | Default answer model | `qwen3.5:9b` |
+| `APP_VERSION` | Application version shown in UI and API | `0.11.1` |
+| `LLM_MODEL` | Default answer model | `gemma4:12b-it-qat` |
 | `EMBED_MODEL` | Embedding model | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Host root mounted into the container | `C:/` |
 | `HOST_FS_MOUNT` | Mount point inside the container | `/hostfs/c` |

@@ -3,6 +3,10 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 
+DEFAULT_LLM_MODEL = "gemma4:12b-it-qat"
+LIGHT_LLM_MODEL = "gemma4:e4b-it-qat"
+
+
 def boolean(name: str, default: bool) -> bool:
     value = os.environ.get(name)
     if value is None:
@@ -79,8 +83,8 @@ class ServerSettings:
     docs_enabled: bool = True
     metrics_enabled: bool = True
     keys_file: str | None = None
-    default_model: str = "qwen3.5:9b"
-    allowed_models: tuple[str, ...] = ("qwen3.5:9b",)
+    default_model: str = DEFAULT_LLM_MODEL
+    allowed_models: tuple[str, ...] = (DEFAULT_LLM_MODEL,)
     max_queue_size: int = 8
     query_timeout_seconds: float = 300
     max_body_bytes: int = 65536
@@ -106,7 +110,7 @@ class ServerSettings:
         answer_api = ModelAPI.from_env("answer")
         embedding_api = ModelAPI.from_env("embedding")
         default = (os.environ.get("LLM_MODEL") or os.environ.get("OLLAMA_MODEL")
-                   or os.environ.get("MODEL_NAME") or "qwen3.5:9b")
+                   or os.environ.get("MODEL_NAME") or DEFAULT_LLM_MODEL)
         allowed = allowed_models_from_env(default)
         from localrag.domain.models import ModelOperation
         try:

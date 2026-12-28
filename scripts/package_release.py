@@ -66,7 +66,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--source-ref",
         default="HEAD",
-        help="Git ref to package, for example HEAD, origin/main, or v0.11.0",
+        help="Git ref to package, for example HEAD, origin/main, or v0.11.1",
     )
     return parser.parse_args()
 

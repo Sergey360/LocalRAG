@@ -148,15 +148,15 @@ flowchart LR
 
 ברירות המחדל הנוכחיות המכוונות לריליס:
 
-- גרסת האפליקציה: `0.11.0`
-- מודל ברירת מחדל לתשובות: `qwen3.5:9b`
+- גרסת האפליקציה: `0.11.1`
+- מודל ברירת מחדל לתשובות: `gemma4:12b-it-qat`
 - מודל embeddings: `intfloat/multilingual-e5-large`
 - נתיב מסמכים ב-Windows host: `C:\Temp\PDF`
 - נתיב מסמכים בתוך הקונטיינר: `/hostfs/c/Temp/PDF`
 - כתובת האפליקציה: `http://localhost:7860`
 - תיעוד API: `http://localhost:7860/docs`
 
-מודל ברירת המחדל לתשובות הוא `qwen3.5:9b`. להורדה קטנה יותר בחרו ב־`qwen3.5:4b`. בקטלוג תמצאו גם את `gemma4:12b`, את `granite4.2:8b` ושני דגמים לתחנות עבודה, [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) ו־[Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB). אפשר להמשיך לבחור במודלים שכבר הותקנו.
+בהתקנה חדשה מודל ברירת המחדל הוא [Gemma 4 12B QAT](https://ollama.com/library/gemma4:12b-it-qat) (הורדה של 7.2 GB). למחשב חלש יותר מומלץ לבחור ב־[Gemma 4 E4B QAT](https://ollama.com/library/gemma4:e4b-it-qat) (6.1 GB). לשם כך הגדירו `LLM_MODEL=gemma4:e4b-it-qat` בקובץ `.env` לפני הפעלת Web. לתחנות עבודה אפשר לבחור גם ב־[Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB) או ב־[Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB). בעת עדכון נשמר המודל שהגדרתם.
 
 כדי להפעיל את Web עם Qwen 4, הגדירו `LLM_MODEL=qwen4:35b-a3b` בקובץ `.env` לפני הפעלת Compose. אם הגדרתם גרסת Ollama, עדכנו אותה ל־`OLLAMA_TAG=0.40.26`. הממשק יוריד את המודל המקומי שבחרתם. אפשר גם להוריד את Qwen 4 מאוחר יותר במסך המודלים ולבחור בו כברירת מחדל. להוראות עבור Server ראו [מדריך למחשב](docs/server/linux-nas.ru.md#выбор-модели-ответов).
 
@@ -242,8 +242,8 @@ localrag ask "עד מתי צריך להגיש את הדוח?" --language he --se
 
 | משתנה | תפקיד | ברירת מחדל |
 | --- | --- | --- |
-| `APP_VERSION` | גרסת האפליקציה ב-UI וב-API | `0.11.0` |
-| `LLM_MODEL` | מודל ברירת המחדל לתשובות | `qwen3.5:9b` |
+| `APP_VERSION` | גרסת האפליקציה ב-UI וב-API | `0.11.1` |
+| `LLM_MODEL` | מודל ברירת המחדל לתשובות | `gemma4:12b-it-qat` |
 | `EMBED_MODEL` | מודל embeddings | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | שורש host שממופה לקונטיינר | `C:/` |
 | `HOST_FS_MOUNT` | נקודת mount בתוך הקונטיינר | `/hostfs/c` |

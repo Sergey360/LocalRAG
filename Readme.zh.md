@@ -148,15 +148,15 @@ flowchart LR
 
 当前面向发布的默认值：
 
-- 应用版本：`0.11.0`
-- 默认回答模型：`qwen3.5:9b`
+- 应用版本：`0.11.1`
+- 默认回答模型：`gemma4:12b-it-qat`
 - Embedding 模型：`intfloat/multilingual-e5-large`
 - Windows 主机文档路径：`C:\Temp\PDF`
 - 容器内文档路径：`/hostfs/c/Temp/PDF`
 - 应用地址：`http://localhost:7860`
 - API 文档：`http://localhost:7860/docs`
 
-默认回答模型是 `qwen3.5:9b`。如需更小的模型，可选择 `qwen3.5:4b`。模型目录还提供 `gemma4:12b`、`granite4.2:8b` 和两款工作站模型，即 [Qwen 3.8](https://ollama.com/library/qwen3.8/tags)（18–19 GB）和 [Qwen 4](https://ollama.com/library/qwen4/tags)（37 GB）。已安装的旧模型仍可选择。
+新安装时默认使用 [Gemma 4 12B QAT](https://ollama.com/library/gemma4:12b-it-qat)（下载大小为 7.2 GB）。配置较低的电脑可选用 [Gemma 4 E4B QAT](https://ollama.com/library/gemma4:e4b-it-qat)（6.1 GB）。启动 Web 前，在 `.env` 中设置 `LLM_MODEL=gemma4:e4b-it-qat` 即可。工作站还可选择 [Qwen 4](https://ollama.com/library/qwen4/tags)（37 GB）或 [Qwen 3.8](https://ollama.com/library/qwen3.8/tags)（18–19 GB）。升级时会保留已指定的模型。
 
 若想在 Web 首次启动时使用 Qwen 4，请在运行 Compose 前将 `LLM_MODEL=qwen4:35b-a3b` 写入 `.env`。如果已固定 Ollama 版本，请改为 `OLLAMA_TAG=0.40.26`。Web 将下载所选的本地模型。也可以稍后在“模型”中下载 Qwen 4 并将其设为默认模型。有关 Server 的说明，请参阅[电脑安装指南](docs/server/linux-nas.ru.md#выбор-модели-ответов)。
 
@@ -242,8 +242,8 @@ Web 无需密码。Compose 将 Web 和 Ollama 的端口绑定到本机的 `127.0
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
-| `APP_VERSION` | 在 UI 和 API 中显示的版本号 | `0.11.0` |
-| `LLM_MODEL` | 默认回答模型 | `qwen3.5:9b` |
+| `APP_VERSION` | 在 UI 和 API 中显示的版本号 | `0.11.1` |
+| `LLM_MODEL` | 默认回答模型 | `gemma4:12b-it-qat` |
 | `EMBED_MODEL` | Embedding 模型 | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | 挂载到容器中的主机根目录 | `C:/` |
 | `HOST_FS_MOUNT` | 容器内挂载点 | `/hostfs/c` |

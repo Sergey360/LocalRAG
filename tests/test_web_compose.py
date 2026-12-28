@@ -51,6 +51,16 @@ class WebComposeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_ollama_and_web_use_the_same_answer_model(self):
+        for selected in ("", "gemma4:e4b-it-qat", "qwen4:35b-a3b", "qwen3.5:9b"):
+            with self.subTest(selected=selected):
+                services = self.config(LLM_MODEL=selected)["services"]
+                expected = selected or "gemma4:12b-it-qat"
+                for service, keys in (("ollama", ("LLM_MODEL", "OLLAMA_MODEL")),
+                                      ("localrag-app", ("LLM_MODEL", "MODEL_NAME", "LOCALRAG_ALLOWED_MODELS"))):
+                    for key in keys:
+                        self.assertEqual(services[service]["environment"][key], expected)
+
     def test_scanned_pdf_option_matches_image_build_and_indexing(self):
         for options, value in (({}, "0"), ({"LOCALRAG_PDF_OCR": "1"}, "1")):
             service = self.config(**options)["services"]["localrag-app"]

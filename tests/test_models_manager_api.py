@@ -1,4 +1,5 @@
 ﻿from fastapi.testclient import TestClient
+import json
 import pytest
 
 import main
@@ -14,6 +15,14 @@ def reset_model_state():
     yield
     main.reset_model_pull_state()
     main.reset_embedding_model_pull_state()
+
+
+def test_gemma_recommendations_have_labels_in_every_locale():
+    for lang in main.LANGS:
+        labels = json.loads((main.LOCALES_DIR / f"{lang}.json").read_text(encoding="utf-8"))
+        for item in main.RECOMMENDED_MODEL_CATALOG[:2]:
+            assert labels[item["summary_key"]].strip(), lang
+            assert labels[item["profile_key"]].strip(), lang
 
 
 def test_models_data_returns_installed_and_recommended(monkeypatch):
@@ -44,7 +53,10 @@ def test_models_data_returns_installed_and_recommended(monkeypatch):
     assert payload['ok'] is True
     assert payload['installed'][0]['name'] == 'phi3:mini'
     recommended = {item['name']: item for item in payload['recommended']}
+    assert list(recommended)[:2] == ['gemma4:12b-it-qat', 'gemma4:e4b-it-qat']
     assert set(recommended) == {
+        'gemma4:12b-it-qat',
+        'gemma4:e4b-it-qat',
         'qwen3.5:4b',
         'qwen3.5:9b',
         'gemma4:12b',
@@ -52,6 +64,8 @@ def test_models_data_returns_installed_and_recommended(monkeypatch):
         'qwen3.8:27b',
         'qwen4:35b-a3b',
     }
+    assert recommended['gemma4:12b-it-qat']['download_size'] == '7.2 GB'
+    assert recommended['gemma4:e4b-it-qat']['download_size'] == '6.1 GB'
     assert recommended['qwen3.5:9b']['status'] == 'stable'
     assert recommended['qwen3.5:9b']['download_size'] == '6.6–7.6 GB'
     assert recommended['qwen3.8:27b']['status'] == 'experimental'

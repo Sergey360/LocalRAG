@@ -24,6 +24,17 @@ QUESTION = "Where should I take the package?"
 ANSWER_TEXT = "Take the package to loading bay 41."
 
 
+@pytest.mark.parametrize("selected", [None, "gemma4:e4b-it-qat", "qwen4:35b-a3b", "qwen3.5:9b"])
+def test_local_answer_model_and_implicit_allowlist(monkeypatch, selected):
+    for key in ("LLM_MODEL", "MODEL_NAME", "OLLAMA_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    if selected:
+        monkeypatch.setenv("LLM_MODEL", selected)
+    settings = ServerSettings.from_env()
+    assert settings.default_model == (selected or "gemma4:12b-it-qat")
+    assert settings.allowed_models == (settings.default_model,)
+
+
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     for role in ("ANSWER", "EMBEDDING"):

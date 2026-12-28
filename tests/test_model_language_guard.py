@@ -24,7 +24,15 @@ def test_get_default_model_prefers_qwen_14b_when_available():
     assert model == "qwen2.5:14b"
 
 
-def test_get_default_model_prefers_qwen3_when_available():
+def test_get_default_model_prefers_gemma_qat_then_light_gemma():
+    models = ["qwen4:35b-a3b", "qwen3.5:9b", "gemma4:12b", "gemma4:e4b-it-qat", "gemma4:12b-it-qat"]
+    assert rag_core.get_default_model([]) == "gemma4:12b-it-qat"
+    assert rag_core.get_default_model(models) == "gemma4:12b-it-qat"
+    assert rag_core.get_default_model(models[:-1]) == "gemma4:e4b-it-qat"
+    assert rag_core.get_default_model(models[:1]) == "qwen4:35b-a3b"
+
+
+def test_get_default_model_keeps_previous_models_available_without_gemma_qat():
     model = rag_core.get_default_model(
         ["qwen4:35b-a3b", "qwen3.8:27b", "phi3:mini", "qwen2.5:14b", "qwen3:8b", "qwen3.5:9b"]
     )
@@ -39,7 +47,8 @@ def test_build_ollama_generate_payload_disables_thinking_for_qwen3():
 
 
 def test_build_ollama_generate_payload_disables_thinking_for_new_rag_models():
-    for model_name in ("qwen4:35b-a3b", "qwen3.8:27b", "qwen3.6:27b", "gemma4:12b",
+    for model_name in ("gemma4:12b-it-qat", "gemma4:e4b-it-qat",
+                       "qwen4:35b-a3b", "qwen3.8:27b", "qwen3.6:27b", "gemma4:12b",
                        "granite4.2:8b", "registry.ollama.ai/library/Qwen3:8b"):
         payload = rag_core.build_ollama_generate_payload(model_name, "Prompt")
         assert payload["think"] is False

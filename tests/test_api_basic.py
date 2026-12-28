@@ -142,7 +142,7 @@ def test_meta_endpoint_matches_version_file():
     assert payload["app_release"] == expected_app_release
     assert payload["app_instance_id"] == expected_app_instance_id
     assert payload["version"] == expected
-    assert payload["default_model"] == "qwen3.5:9b"
+    assert payload["default_model"] == "gemma4:12b-it-qat"
     assert payload["default_embedding_model"] == "intfloat/multilingual-e5-large"
     assert payload["embedding_model"]
     assert "embedding_runtime" in payload

@@ -9,7 +9,7 @@ services:
               count: 1
               capabilities: [gpu]
   localrag:
-    image: localrag-server-gpu:${LOCALRAG_IMAGE_TAG:-0.11.0}
+    image: localrag-server-gpu:${LOCALRAG_IMAGE_TAG:-0.11.1}
     build:
       args:
         LOCALRAG_TORCH: default

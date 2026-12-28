@@ -16,7 +16,7 @@ This contract refines the concept; examples there are provisional.
 - `LOCALRAG_MODEL_CHANGES_ENABLED=0|1` (default 1) controls the v1 pull and delete operations. The [Ollama models override](../../docker-compose.server.ollama-models.yml) sets it to 0 and mounts only the host's model directory read-only. This leaves index rebuilds, job status and model selection available to an authorized administrator.
 - `LOCALRAG_DOCS_ROOT` takes precedence over `DOCS_PATH`, pins the server corpus. Legacy saved paths cannot override it in server modes. `INDEX_PATH`, `OLLAMA_BASE_URL`, `LLM_MODEL`, `EMBED_MODEL`, `HF_HOME` retain existing meaning/defaults.
 - Only `web` saves preferences in `INDEX_PATH/app_state.json`. Both `server` and `api-only` use the configured corpus and embedding model and keep the list of prepared models in memory. They can warn about a damaged preferences file, but never create or update it. Reloading or rebuilding the index does not require write access to this file. Keep the index volume writable and separate from any active Web installation.
-- `LOCALRAG_ALLOWED_MODELS` is a comma-separated list. When omitted, it defaults to the effective `LLM_MODEL` (qwen3.5:9b), including in server Compose. An explicit empty list or a list missing the default model prevents startup. A query must use an allowed and installed model. An explicit name must match a configured string exactly. For example, allowing only `team/text` does not authorize an explicit request for `team/text:latest`.
+- `LOCALRAG_ALLOWED_MODELS` is a comma-separated list. When omitted, it defaults to the effective `LLM_MODEL` (gemma4:12b-it-qat), including in server Compose. An explicit empty list or a list missing the default model prevents startup. A query must use an allowed and installed model. An explicit name must match a configured string exactly. For example, allowing only `team/text` does not authorize an explicit request for `team/text:latest`.
 - The server uses Ollama's model identity for inventory checks and deletion guards. This accounts for case, the default registry, namespace and tag, and source suffixes. If the inventory lists `team/text:latest` and the configured name is `team/text`, the latter is available and returned as configured. Both spellings are protected when that model is active. A different tag remains distinct.
 - `LOCALRAG_MAX_QUEUE_SIZE` (8, waiting requests; 0 allowed), `LOCALRAG_MAX_CONCURRENT_QUERIES` (must be 1), `LOCALRAG_QUERY_TIMEOUT_SECONDS` (300, includes waiting), `LOCALRAG_MAX_BODY_BYTES` (65536), `LOCALRAG_MAX_QUESTION_CHARS` (8000, maximum 8000), `LOCALRAG_MAX_TOP_K` (50, maximum 50).
 - `LOCALRAG_DOCS_ENABLED`, `LOCALRAG_METRICS_ENABLED`: default 1 in web, 0 in server; enabled server access requires admin.
@@ -99,7 +99,7 @@ The CLI rejects a repeated field anywhere in a successful JSON response with `in
 
 QueryRequest:
 ```json
-{"question":"What are the obligations?","model":"qwen3.5:9b","role":"analyst","role_style":"balanced","answer_language":"en","top_k":8,"include_sources":true}
+{"question":"What are the obligations?","model":"gemma4:12b-it-qat","role":"analyst","role_style":"balanced","answer_language":"en","top_k":8,"include_sources":true}
 ```
 question required, stripped nonblank, <=8000 chars. Optional model defaults to allowed available role/default model; explicit disallowed = 403, explicit unavailable = 503. role defaults analyst; built-in or existing server custom id, unknown = 422. role_style omitted/null inherits custom/default balanced. answer_language omitted/null inherits custom/default en; otherwise en/ru/nl/zh/he. include_sources defaults true. Client cannot send arbitrary custom prompt or debug payload.
 
@@ -109,7 +109,7 @@ Each retrieved fragment uses one slot, including a filename header or another pa
 
 AnswerResult:
 ```json
-{"request_id":"req_123","answer":"...","model":"qwen3.5:9b","answer_language":"en","role":"analyst","role_style":"balanced","sources":[{"file":"contracts/agreement.pdf","page":12,"line_start":31,"line_end":48,"excerpt":"...","score":32.4,"score_kind":"hybrid_rank","synthetic":false}],"index_revision":"idx_<opaque>","duration_ms":8421}
+{"request_id":"req_123","answer":"...","model":"gemma4:12b-it-qat","answer_language":"en","role":"analyst","role_style":"balanced","sources":[{"file":"contracts/agreement.pdf","page":12,"line_start":31,"line_end":48,"excerpt":"...","score":32.4,"score_kind":"hybrid_rank","synthetic":false}],"index_revision":"idx_<opaque>","duration_ms":8421}
 ```
 Each `SourceRef` comes from the same retrieval snapshot used to answer the question. The `file` field is a POSIX path relative to the resolved corpus root. Retrieval excludes symlinks and paths outside that root. Page and line numbers start at one. PDF line numbers restart on each page. Unpaginated text has a null page. Generated filename headers have `synthetic=true` and null page and line numbers. Each `excerpt` contains at most 2,000 characters. With `include_sources=false` the same search runs and the response contains an empty source list. The index revision changes on rebuild and persists with the index. The duration includes queue time.
 

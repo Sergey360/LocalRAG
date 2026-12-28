@@ -6,7 +6,7 @@ The desktop release for Docker Desktop on a PC uses the GitLab merge requests
 into `dev` and from `dev` to `main`. The feature MR and the resulting `dev`
 revision run the standard tests. The release MR and `main` run
 `release_readiness` without publishing. After successful promotion, create
-`v0.11.0` on that exact merged commit. Only the push of this tag selects
+`v0.11.1` on that exact merged commit. Only the push of this tag selects
 `github_publish_tag`. It requires the GitLab package, a matching `VERSION`
 and a tag that points at the current GitLab `main`. It publishes the filtered
 snapshot and tag together, followed by the GitHub release with its files.

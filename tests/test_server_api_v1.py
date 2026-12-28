@@ -51,7 +51,7 @@ QUERY_KEY = "query-fixture-key-with-32-random-byte-equivalent"
 ADMIN_KEY = "admin-fixture-key-with-32-random-byte-equivalent"
 QUERY = {"Authorization": f"Bearer {QUERY_KEY}"}
 ADMIN = {"Authorization": f"Bearer {ADMIN_KEY}"}
-MODEL = "qwen3.5:9b"
+MODEL = "gemma4:12b-it-qat"
 core = sys.modules["app"]
 REAL_OLLAMA_CHAT = core.ollama_chat
 REAL_GET_EMBEDDINGS = core.get_embeddings
@@ -1034,7 +1034,7 @@ def test_schema_errors_are_safe(server, payload):
     ("POST", "/query", QUERY, b'{"question":"PRIVATE_Q","include_sources":false,"include_sources":true}'),
     ("POST", "/query", QUERY, b'{"question":"PRIVATE_Q","top_k":0,"top_k":1}'),
     ("PATCH", "/admin/config", ADMIN,
-     b'{"allowed_models":[],"allowed_models":["qwen3.5:9b","PRIVATE_MODEL"]}'),
+     b'{"allowed_models":[],"allowed_models":["gemma4:12b-it-qat","PRIVATE_MODEL"]}'),
     ("POST", "/admin/models/pull", ADMIN, b'{"model":"PRIVATE_MODEL","model":"fixture/other"}'),
     ("POST", "/index/rebuild", ADMIN, b'{"PRIVATE_X":1,"PRIVATE_X":2}'),
     ("POST", "/query", QUERY, b'{"question":"PRIVATE_Q\xff"}'),

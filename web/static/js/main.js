@@ -21,6 +21,7 @@
     const ROLE_STYLE_OPTIONS = ['concise', 'balanced', 'detailed'];
     const MODEL_MANAGER_POLL_MS = 2000;
     const EMBEDDING_MODEL_MANAGER_POLL_MS = 2000;
+    const GEMMA_PICKS = ['gemma4:12b-it-qat', 'gemma4:e4b-it-qat'];
     const MODEL_POLICY_ORDER = {
         default: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct', 'phi3:mini'],
         en: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'phi3:mini', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct'],
@@ -322,7 +323,7 @@
         const normalized = String(answerLanguage || '').trim().toLowerCase();
         const primary = MODEL_POLICY_ORDER[normalized] || [];
         const fallback = MODEL_POLICY_ORDER.default || [];
-        return Array.from(new Set(primary.concat(fallback)));
+        return Array.from(new Set(GEMMA_PICKS.concat(primary, fallback)));
     }
 
     function getAnswerLanguageLabel(value, scope) {

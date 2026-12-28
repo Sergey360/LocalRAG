@@ -40,7 +40,7 @@ from localrag.adapters.ollama import (
 from localrag.domain.errors import AnswerProviderError, IndexNotReady, ServiceError
 from localrag.domain.models import AnswerResult, ContextPreview
 from localrag.runtime.execution import query_timings, remaining_query_time
-from localrag.runtime.settings import ModelAPI, allowed_models_from_env
+from localrag.runtime.settings import DEFAULT_LLM_MODEL, LIGHT_LLM_MODEL, ModelAPI, allowed_models_from_env
 from localrag.services.sources import (
     CorpusStore, SourceChanged, corpus_relative_path, relative_source, source_label, source_refs, source_version,
 )
@@ -62,7 +62,6 @@ OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434").rstri
 answer_api = ModelAPI.from_env("answer")
 embedding_api = ModelAPI.from_env("embedding")
 model_backend = AnswerAPI(answer_api) if answer_api else OllamaBackend(OLLAMA_BASE_URL, requests)
-DEFAULT_LLM_MODEL = "qwen3.5:9b"
 DEFAULT_EMBED_MODEL = "intfloat/multilingual-e5-large"
 EMBEDDING_ADAPTER_VERSION = 2
 
@@ -79,6 +78,8 @@ WEB_API_MODELS = allowed_models_from_env(DEFAULT_MODEL) if answer_api and not SE
 MODEL_PREFERENCE_ORDER = [
     LLM_MODEL_NAME,
     DEFAULT_LLM_MODEL,
+    LIGHT_LLM_MODEL,
+    "qwen3.5:9b",
     "qwen3.5:4b",
     "gemma4:12b",
     "granite4.2:8b",

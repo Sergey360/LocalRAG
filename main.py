@@ -37,7 +37,7 @@ from localrag.runtime.execution import QueryTimings, query_timings
 from localrag.runtime.jobs import current_job_id
 from localrag.runtime.privacy import protect_access_logs, route_template, safe_http_method
 from localrag.runtime.server import ServerRuntime
-from localrag.runtime.settings import ServerSettings
+from localrag.runtime.settings import DEFAULT_LLM_MODEL, LIGHT_LLM_MODEL, ServerSettings
 
 
 class StartupConfigurationError(ValueError, ImportFromStringError):
@@ -141,7 +141,7 @@ def load_app_version() -> str:
         version = VERSION_FILE.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         version = ""
-    return version or "0.11.0"
+    return version or "0.11.1"
 
 
 APP_NAME = "LocalRAG"
@@ -645,6 +645,22 @@ def runtime_gauges() -> Iterable[tuple[str, float, dict[str, str]]]:
 
 
 RECOMMENDED_MODEL_CATALOG = [
+    {
+        "name": DEFAULT_LLM_MODEL,
+        "summary_key": "model_catalog_gemma4_12b_qat",
+        "profile_key": "models_profile_standard",
+        "download_size": "7.2 GB",
+        "context_window": "256K",
+        "status": "stable",
+    },
+    {
+        "name": LIGHT_LLM_MODEL,
+        "summary_key": "model_catalog_gemma4_e4b_qat",
+        "profile_key": "models_profile_compact",
+        "download_size": "6.1 GB",
+        "context_window": "128K",
+        "status": "stable",
+    },
     {
         "name": "qwen3.5:4b",
         "summary_key": "model_catalog_qwen3_5_4b",

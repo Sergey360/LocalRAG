@@ -431,7 +431,7 @@ def parser() -> Parser:
     server_init.add_argument("--directory", type=Path, default=Path("secrets"))
     pc = server_init.add_argument_group("New Docker Desktop installation (run from the project root)")
     pc.add_argument("--pc", type=Path, metavar="DOCUMENTS", help="Create .env.server for this document folder")
-    pc.add_argument("--model", help="Exact answer model ID (required with --pc, defaults to using Ollama on NVIDIA)")
+    pc.add_argument("--model", help="Answer model ID (Gemma 4 12B QAT for Ollama by default, required with --answer-api)")
     pc.add_argument("--answer-api", metavar="URL", help="Send questions and passages to this API instead of Ollama")
     pc.add_argument("--embedding-api", metavar="URL", help="Send document text and queries to this API for search")
     pc.add_argument("--embedding-model", metavar="ID", help="Exact search model ID for --embedding-api")
@@ -645,7 +645,11 @@ def _pc_environment(args, directory: Path) -> str | None:
         raise CLIError("usage_error", "Choose either --answer-api or --ollama-models.")
     if args.embedding_api is not None and args.e5_cache is not None:
         raise CLIError("usage_error", "Choose either --embedding-api or --e5-cache.")
-    if not safe_token(args.model, None, 200, "-_.:/") or not args.model[0].isalnum():
+    model = args.model
+    if model is None and args.answer_api is None:
+        from localrag.runtime.settings import DEFAULT_LLM_MODEL
+        model = DEFAULT_LLM_MODEL
+    if not safe_token(model, None, 200, "-_.:/") or not model[0].isalnum():
         raise CLIError("usage_error", "Specify the answer model ID with --model.")
     if args.embedding_model is not None and (
             not safe_token(args.embedding_model, None, 200, "-_.:/") or not args.embedding_model[0].isalnum()):
@@ -664,12 +668,12 @@ def _pc_environment(args, directory: Path) -> str | None:
 
     files = ["docker-compose.server.yml", "docker-compose.server.pc.yml"]
     values = {"LOCALRAG_DOCUMENTS_PATH": mount(args.pc, "--pc"),
-              "LOCALRAG_KEYS_PATH": keys / "localrag-api-keys.json", "LLM_MODEL": args.model}
+              "LOCALRAG_KEYS_PATH": keys / "localrag-api-keys.json", "LLM_MODEL": model}
     if args.port is not None:
         values["LOCALRAG_PORT"] = args.port
     if args.ollama_models is not None:
         values["LOCALRAG_OLLAMA_MODELS"] = mount(args.ollama_models, "--ollama-models", ("blobs", "manifests"))
-        _check_model_manifest(values["LOCALRAG_OLLAMA_MODELS"], args.model)
+        _check_model_manifest(values["LOCALRAG_OLLAMA_MODELS"], model)
         files.append("docker-compose.server.ollama-models.yml")
     if args.e5_cache is not None:
         values["LOCALRAG_E5_CACHE"] = mount(_e5_repository(args.e5_cache), "--e5-cache")

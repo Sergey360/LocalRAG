@@ -619,7 +619,7 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(env["LOCALRAG_MODE"], "server")
         self.assertEqual(env["LOCALRAG_MAX_CONCURRENT_QUERIES"], "1")
         self.assertEqual(env["LOCALRAG_API_KEYS_FILE"], "/run/secrets/localrag_api_keys")
-        self.assertEqual(env["LLM_MODEL"], "qwen3.5:9b")
+        self.assertEqual(env["LLM_MODEL"], "gemma4:12b-it-qat")
         self.assertEqual(env["LOCALRAG_ALLOWED_MODELS"], env["LLM_MODEL"])
         self.assertEqual(env["LOCALRAG_MAX_BODY_BYTES"], "65536")
         self.assertEqual(env["LOCALRAG_MAX_QUESTION_CHARS"], "8000")

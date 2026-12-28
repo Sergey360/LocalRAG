@@ -21,7 +21,7 @@ else:
 
 
 DEFAULT_BASE_URL = "http://localhost:7860"
-DEFAULT_MODEL = "qwen3.5:9b"
+DEFAULT_MODEL = "gemma4:12b-it-qat"
 DEFAULT_QUESTION = "Куда поехал Айболит?"
 DEFAULT_ANSWER_PREFIX = "Айболит поехал в Африку."
 ROOT_DIR = Path(__file__).resolve().parent.parent

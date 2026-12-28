@@ -1248,21 +1248,23 @@ class CLITests(unittest.TestCase):
         self.assertIn("EMBED_MODEL=team/search", env)
         self.assertNotIn("LOCALRAG_ANSWER_API", env)
 
-    def test_pc_init_requires_a_model_and_keeps_caches_optional(self):
+    def test_pc_init_defaults_to_gemma_only_for_local_answers(self):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.config.parent)
         for name in ("docker-compose.server.yml", "docker-compose.server.pc.yml"):
             Path(name).touch()
         Path("docs").mkdir()
         args = ["server", "init", "--pc", "docs"]
-        self.assertEqual(self.run_cli(args)[0], 2)
-        code, out, err = self.run_cli([*args, "--model", "team/model:small"])
+        code, out, _ = self.run_cli([*args, "--answer-api", "https://service.invalid/v1", "--json"])
+        self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "usage_error"))
+        self.assertFalse(Path("secrets").exists() or Path(".env.server").exists())
+        code, out, err = self.run_cli(args)
         self.assertEqual((code, err), (0, ""))
         result = json.loads(out)
         self.assertEqual(result["server"], "http://127.0.0.1:7860")
         self.assertEqual(result["next_command"], "docker compose --env-file .env.server up -d --build")
         env = Path(result["env_file"]).read_text(encoding="utf-8").splitlines()
-        self.assertIn("LLM_MODEL=team/model:small", env)
+        self.assertIn("LLM_MODEL=gemma4:12b-it-qat", env)
         self.assertIn("COMPOSE_FILE=docker-compose.server.yml" + os.pathsep + "docker-compose.server.pc.yml", env)
         self.assertTrue(Path("secrets/localrag-api-keys.json").is_file())
 

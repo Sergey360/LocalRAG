@@ -20,7 +20,7 @@ The external expected binding is a strict JSON object with exactly these fields:
 | --- | --- |
 | schema_version | `localrag.web-runtime-binding.v1` |
 | candidate | exact lowercase40hex Git SHA, independently supplied with `--candidate` |
-| model | exact tag the Web form can select, matching `[A-Za-z0-9._:/-]+` in full. Release default remains `qwen3.5:9b` |
+| model | exact tag the Web form can select, matching `[A-Za-z0-9._:/-]+` in full. Default for new installations is `gemma4:12b-it-qat` |
 | model_sha256 | lowercase64hex digest of the measured model artifact |
 | corpus_sha256 | lowercase64hex digest of the measured corpus inventory |
 | index_revision | nonempty exact index revision |
@@ -273,7 +273,7 @@ python scripts/model_eval.py --base-url "$LOCALRAG_EVAL_BASE_URL" \
   --benchmark-manifest eval/benchmarks/rag_eval_extended.v3.manifest.json \
   --source-packet-dir "$LOCALRAG_WEB_SOURCE_PACKET_DIR" \
   --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" --candidate "$CANDIDATE_SHA" \
-  --models qwen3.5:9b --topk "$LOCALRAG_WEB_EVAL_TOPK" --output "$LOCALRAG_WEB_EVAL_REPORT"
+  --models gemma4:12b-it-qat --topk "$LOCALRAG_WEB_EVAL_TOPK" --output "$LOCALRAG_WEB_EVAL_REPORT"
 ```
 
 4. A named independent reviewer reads **all thirty whole answers**, including
@@ -289,7 +289,7 @@ python scripts/assert_eval_gate.py --report "$LOCALRAG_WEB_EVAL_REPORT" \
   --benchmark-manifest eval/benchmarks/rag_eval_extended.v3.manifest.json \
   --review "$LOCALRAG_WEB_EVAL_REVIEW" --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" \
   --source-packet-dir "$LOCALRAG_WEB_SOURCE_PACKET_DIR" --candidate "$CANDIDATE_SHA" \
-  --model qwen3.5:9b --topk "$LOCALRAG_WEB_EVAL_TOPK" --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
+  --model gemma4:12b-it-qat --topk "$LOCALRAG_WEB_EVAL_TOPK" --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
 ```
 
 Compare the checker output with the independent run record. `candidate` is

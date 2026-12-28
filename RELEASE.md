@@ -2,15 +2,22 @@
 
 ## Target version
 
-`0.11.0`
+`0.11.1`
 
-[What's new and how to upgrade](RELEASE_NOTES_v0.11.0.md)
+[What's new and how to upgrade](RELEASE_NOTES_v0.11.1.md)
 
 ## Desktop release
 
 ### Changes for users
 
-- [Web now starts on CPU](#production-like-start). To keep NVIDIA acceleration
+- Web and Server use `gemma4:12b-it-qat` for new local installations. Choose
+  `gemma4:e4b-it-qat` for a less powerful PC or `qwen4:35b-a3b` on a workstation.
+- `localrag server init --pc` uses the same local default when `--model` is
+  omitted. `--answer-api` still requires an explicit model ID.
+
+### Features introduced in 0.11.0
+
+- [Web starts on CPU](#production-like-start). To keep NVIDIA acceleration
   after upgrading, add `-f docker-compose.web.gpu.yml` after `-f docker-compose.yml`.
   Keep your existing Compose project and volumes.
 - Web and Server can use [OpenAI-compatible models](Readme.md#connect-model-apis)
@@ -28,13 +35,13 @@
 - The question form shows which services will receive data. When an answer
   service offers several allowed models, choose one from the model list.
 
-### Publishing v0.11.0
+### Publishing v0.11.1
 
 The desktop release for Docker Desktop on a PC uses the GitLab merge requests
 into `dev` and from `dev` to `main`. The feature MR and the resulting `dev`
 revision run the standard tests. The release MR and `main` run
 `release_readiness` without publishing. After successful promotion, create
-`v0.11.0` on that exact merged commit. Only the push of this tag selects
+`v0.11.1` on that exact merged commit. Only the push of this tag selects
 `github_publish_tag`. It requires the GitLab package, a matching `VERSION`
 and a tag that points at the current GitLab `main`. It publishes the filtered
 snapshot and tag together, followed by the GitHub release with its files.
@@ -49,7 +56,7 @@ evaluation. Branch protections and project settings are unchanged.
 
 - Base Docker stack is production-like and no longer bind-mounts source code.
 - Development hot-reload moved to `docker-compose.dev.yml`.
-- Default answer model remains `qwen3.5:9b`; this is not candidate quality approval.
+- The 0.11.0 tag used `qwen3.5:9b`. An explicit `LLM_MODEL` still takes precedence.
 - The recommended Ollama catalog now covers light, balanced, quality, RAG, and workstation profiles with current model generations.
 - The embedding catalog adds Qwen3 Embedding and EmbeddingGemma alongside E5, BGE-M3, and GTE.
 - Retrieval-specific embedding prompts and vector normalization are applied per model.
@@ -74,7 +81,7 @@ above defers the model benchmark. Keep its missing results open.
 1. `pytest -q`
 2. Start the stack with release defaults, not a developer-specific `.env` override
 3. Verify `GET /api/health`
-4. Verify `GET /api/meta` reports `default_model=qwen3.5:9b`
+4. Verify `GET /api/meta` reports `default_model=gemma4:12b-it-qat`
 5. Verify `GET /robots.txt` and `GET /sitemap.xml`
 6. Open the UI and verify canonical, robots, Open Graph, and JSON-LD tags are present
 7. Check that `GET /api/models/data` lists the expected default model as
@@ -103,7 +110,7 @@ model and recorded search limit for the smoke.
 
 ```sh
 python scripts/release_check.py --base-url "$LOCALRAG_EVAL_BASE_URL" \
-  --expected-docs-path "$LOCALRAG_WEB_EXPECTED_DOCS_PATH" --expected-model qwen3.5:9b \
+  --expected-docs-path "$LOCALRAG_WEB_EXPECTED_DOCS_PATH" --expected-model gemma4:12b-it-qat \
   --candidate "$CANDIDATE_SHA" --web-gate-result "$WEB_GATE_RESULT" \
   --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" --topk "$LOCALRAG_WEB_EVAL_TOPK"
 ```
@@ -252,9 +259,9 @@ for this run (an integer from 1 to 50). Use the same value during collection,
 offline review and CI. The policy hash in a Web v2 report cannot provide it.
 
 ```sh
-python scripts/model_eval.py --base-url "$LOCALRAG_EVAL_BASE_URL" --seed-file eval/benchmarks/rag_eval_extended.v3.json --benchmark-manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --source-packet-dir "$LOCALRAG_WEB_SOURCE_PACKET_DIR" --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" --candidate "$CANDIDATE_SHA" --models qwen3.5:9b --topk "$LOCALRAG_WEB_EVAL_TOPK" --output "$LOCALRAG_WEB_EVAL_REPORT"
+python scripts/model_eval.py --base-url "$LOCALRAG_EVAL_BASE_URL" --seed-file eval/benchmarks/rag_eval_extended.v3.json --benchmark-manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --source-packet-dir "$LOCALRAG_WEB_SOURCE_PACKET_DIR" --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" --candidate "$CANDIDATE_SHA" --models gemma4:12b-it-qat --topk "$LOCALRAG_WEB_EVAL_TOPK" --output "$LOCALRAG_WEB_EVAL_REPORT"
 # Independently create LOCALRAG_WEB_EVAL_REVIEW only after reading all answers/sources.
-python scripts/assert_eval_gate.py --seed-file eval/benchmarks/rag_eval_extended.v3.json --benchmark-manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --report "$LOCALRAG_WEB_EVAL_REPORT" --review "$LOCALRAG_WEB_EVAL_REVIEW" --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" --source-packet-dir "$LOCALRAG_WEB_SOURCE_PACKET_DIR" --candidate "$CANDIDATE_SHA" --model qwen3.5:9b --topk "$LOCALRAG_WEB_EVAL_TOPK" --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
+python scripts/assert_eval_gate.py --seed-file eval/benchmarks/rag_eval_extended.v3.json --benchmark-manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --report "$LOCALRAG_WEB_EVAL_REPORT" --review "$LOCALRAG_WEB_EVAL_REVIEW" --runtime-binding "$LOCALRAG_WEB_RUNTIME_BINDING" --source-packet-dir "$LOCALRAG_WEB_SOURCE_PACKET_DIR" --candidate "$CANDIDATE_SHA" --model gemma4:12b-it-qat --topk "$LOCALRAG_WEB_EVAL_TOPK" --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
 ```
 
 Full protocol, evidence schemas, missing-runtime behavior and operator input
@@ -266,7 +273,7 @@ the original seed and the RAG-002/tiny negative evidence.
 Explicit historical collection (nonqualifying, also requires separate resources):
 
 ```sh
-python scripts/model_eval.py --legacy-diagnostic --base-url "$LOCALRAG_EVAL_BASE_URL" --seed-file eval/rag_eval_extended.json --models qwen3.5:9b --output "$LEGACY_DIAGNOSTIC_REPORT"
+python scripts/model_eval.py --legacy-diagnostic --base-url "$LOCALRAG_EVAL_BASE_URL" --seed-file eval/rag_eval_extended.json --models gemma4:12b-it-qat --output "$LEGACY_DIAGNOSTIC_REPORT"
 ```
 
 GitLab manual quality gate:

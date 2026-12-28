@@ -14,7 +14,7 @@ from localrag.runtime.settings import ServerSettings
 def runtime():
     provider = SimpleNamespace(model_backend=SimpleNamespace(model_key=str),
                                get_index_snapshot=lambda: {"ready": True},
-                               get_ollama_models=lambda: ["qwen3.5:9b"])
+                               get_ollama_models=lambda: ["gemma4:12b-it-qat"])
     return ServerRuntime(ServerSettings(max_queue_size=1), provider)
 
 

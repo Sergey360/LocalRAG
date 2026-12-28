@@ -16,7 +16,7 @@ services:
     networks: [backend]
 
   localrag:
-    image: localrag-server:${LOCALRAG_IMAGE_TAG:-0.11.0}
+    image: localrag-server:${LOCALRAG_IMAGE_TAG:-0.11.1}
     build:
       context: .
       dockerfile: Dockerfile
@@ -50,10 +50,10 @@ services:
       LOCALRAG_ANSWER_API_KEY: ${LOCALRAG_ANSWER_API_KEY:-}
       LOCALRAG_EMBEDDING_API_BASE_URL: ${LOCALRAG_EMBEDDING_API_BASE_URL:-}
       LOCALRAG_EMBEDDING_API_KEY: ${LOCALRAG_EMBEDDING_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-qwen3.5:9b}
+      LLM_MODEL: ${LLM_MODEL:-gemma4:12b-it-qat}
       EMBED_MODEL: ${EMBED_MODEL:-intfloat/multilingual-e5-large}
       # Only an absent allowlist inherits the default. An empty list must fail validation.
-      LOCALRAG_ALLOWED_MODELS: ${LOCALRAG_ALLOWED_MODELS-${LLM_MODEL:-qwen3.5:9b}}
+      LOCALRAG_ALLOWED_MODELS: ${LOCALRAG_ALLOWED_MODELS-${LLM_MODEL:-gemma4:12b-it-qat}}
       LOCALRAG_MAX_BODY_BYTES: ${LOCALRAG_MAX_BODY_BYTES-65536}
       LOCALRAG_MAX_QUESTION_CHARS: ${LOCALRAG_MAX_QUESTION_CHARS-8000}
       LOCALRAG_MAX_TOP_K: ${LOCALRAG_MAX_TOP_K-50}
