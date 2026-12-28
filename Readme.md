@@ -23,7 +23,6 @@
     <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
     <img src="https://img.shields.io/badge/FAISS-vector%20search-7B61FF" alt="FAISS">
     <img src="https://img.shields.io/badge/docker-compose-2496ED" alt="Docker Compose">
-    <img src="https://img.shields.io/badge/CUDA-GPU-76B900?logo=nvidia&logoColor=white" alt="CUDA GPU">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
     <img src="https://img.shields.io/badge/UI-5%20languages-6A5ACD" alt="5 UI languages">
   </p>
@@ -44,7 +43,7 @@ Most RAG demos look fine on a clean sample dataset and fall apart on real local 
 
 The project is intentionally built around practical constraints:
 
-- local-only document handling
+- local document processing by default
 - multilingual question answering
 - explainable answers with source provenance
 - retrieval that can survive OCR-heavy PDFs and mixed corpora
@@ -91,12 +90,12 @@ The project is intentionally built around practical constraints:
 ```mermaid
 flowchart LR
     A["Documents\nPDF DOCX TXT Markdown HTML Code"] --> B["Loaders and splitters"]
-    B --> C["Embeddings\nmultilingual-e5-large"]
+    B --> C["Embeddings\nlocal or API"]
     C --> D["FAISS index"]
     Q["User question"] --> E["Hybrid retrieval and reranking"]
     D --> E
     E --> F["Role-aware prompt builder"]
-    F --> G["Ollama local model"]
+    F --> G["Ollama or answer API"]
     G --> H["Answer"]
     E --> I["Source provenance\nfile page lines"]
     I --> H
@@ -129,7 +128,7 @@ The value of this project is not just the stack list. The interesting work is in
 
 This project reflects the engineering tradeoffs I care about:
 
-- `Privacy-first local AI`: documents stay on the machine.
+- Files and the FAISS index stay with you. Connecting a model API shares data with the selected service.
 - `Grounded answers`: provenance matters more than flashy generation.
 - `Multilingual product thinking`: UI language and answer language are separate concerns.
 - `Pragmatic release discipline`: tests, smoke, eval, and quality gates all matter.
@@ -137,9 +136,10 @@ This project reflects the engineering tradeoffs I care about:
 
 ## Project Profile
 
-The Stage 01 initiation profile, mono-repository topology confirmation, public
-delivery model, and local workspace target are recorded in
-[`docs/initiation.md`](docs/initiation.md).
+The repository contains the local Web application and an HTTP server with a
+thin command-line client. See the [Server API contract](docs/server/api-v1-contract.md)
+and [Linux/NAS setup guide](docs/server/linux-nas.ru.md) for the server interface
+and deployment options.
 
 ## Highlights
 
@@ -149,13 +149,13 @@ delivery model, and local workspace target are recorded in
 - Built-in answer roles: Analyst, Engineer, Archivist.
 - Editable role prompts, role artwork, and server-side shared custom roles.
 - Built-in Ollama model manager in the settings dialog.
-- Release-quality retrieval pipeline validated by an extended 30-question eval set.
+- A 30-question benchmark for separate Server and Web evaluations. Both reviews are still open.
 
 ## Default Runtime for This Project
 
 Current release-oriented defaults:
 
-- App version: `0.10.0`
+- App version: `0.11.0`
 - Default answer model: `qwen3.5:9b`
 - Embedding model: `intfloat/multilingual-e5-large`
 - Windows host documents path: `C:\Temp\PDF`
@@ -163,11 +163,26 @@ Current release-oriented defaults:
 - App URL: `http://localhost:7860`
 - API docs: `http://localhost:7860/docs`
 
-Recommended answer models are shown in the app with hardware guidance: `qwen3.5:4b` (light), `qwen3.5:9b` (balanced default), `gemma4:12b` (quality), `granite4.2:8b` (experimental RAG), and `qwen3.6:27b` (experimental workstation). Older installed Ollama models remain selectable.
+The default answer model is `qwen3.5:9b`. For a smaller download choose `qwen3.5:4b`. The catalog also offers `gemma4:12b`, `granite4.2:8b` and two workstation options, [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) and [Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB). Previously installed models remain selectable.
+
+To start Web with Qwen 4, set `LLM_MODEL=qwen4:35b-a3b` in `.env` before starting Compose. If you pinned Ollama, set `OLLAMA_TAG=0.40.26`. Web downloads the selected local model. You can also download Qwen 4 later under Models and set it as your default. For Server see the [PC guide](docs/server/linux-nas.ru.md#выбор-модели-ответов).
+
+For a fresh Web install, set the document folder in the [Qwen 4 preset](.env.qwen4.example) and save it as `.env`. Keep your current settings when upgrading.
 
 The embedding catalog includes `intfloat/multilingual-e5-large` (stable default), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B`, and optional `google/embeddinggemma-300m`. Changing the model or embedding adapter rebuilds the FAISS index; EmbeddingGemma also requires accepting its Hugging Face license.
 
 ## Quick Start
+
+Setting up your own server? Follow the [Docker Desktop guide for NVIDIA PCs](docs/server/linux-nas.ru.md#пк-с-nvidia-и-docker-desktop) or the [Linux/NAS quick start](docs/server/linux-nas.ru.md#первый-запуск-на-cpu) in Russian. On a PC you can reuse your existing Ollama models and E5 cache.
+
+Connecting to an existing [LocalRAG Server](docs/server/linux-nas.ru.md)? In a fresh Python 3.10+ environment, run these commands from the repository root. Replace the server URL and the path to your query key. Ask the operator which services process the documents and questions. For local Web, follow the instructions below.
+
+```sh
+python -m pip install .
+localrag ask "When is the report due?" --language en --server https://rag.example.org --key-file ~/secrets/query.key
+```
+
+For repeat use, save the server address and key file path once with `localrag init --server https://rag.example.org --key-file ~/secrets/query.key`.
 
 ### Windows default flow
 
@@ -181,20 +196,28 @@ The embedding catalog includes `intfloat/multilingual-e5-large` (stable default)
 
 3. Review `.env.example` and create `.env` only if you need overrides.
 4. Put your documents into `C:\Temp\PDF`.
-5. Start the stack:
+5. Start LocalRAG Web. Search and answer generation run on the CPU by default. Memory requirements and speed depend on your models.
 
    ```sh
    docker compose up -d --build
    ```
 
-6. Or use the release-first start scripts:
+   If Docker has access to an NVIDIA GPU, use the following command instead to accelerate both search and generation. Use it when upgrading to keep GPU acceleration.
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.web.gpu.yml up -d --build
+   ```
+
+   To switch back to the CPU, run the first command in the same project directory. Keep the volumes so you can reuse your models.
+
+6. You can also use the start scripts for CPU mode.
 
    ```powershell
    .\start_localrag.bat
    ```
 
    ```bash
-   ./start_localrag.sh
+   bash start_localrag.sh
    ```
 
    Development mode is explicit:
@@ -204,10 +227,12 @@ The embedding catalog includes `intfloat/multilingual-e5-large` (stable default)
    ```
 
    ```bash
-   ./start_localrag.sh dev
+   bash start_localrag.sh dev
    ```
 
 7. Open the UI at `http://localhost:7860`.
+
+Web runs without a password. Compose binds the Web and Ollama ports to `127.0.0.1` on this PC. To share documents with other computers, use [Server with access keys](docs/server/linux-nas.ru.md#удалённый-доступ-обновление-и-резервная-копия).
 
 ### Linux or non-default path
 
@@ -224,8 +249,8 @@ The app displays the host path in the UI, while the container uses the mapped in
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `APP_VERSION` | Application version shown in UI and API | `0.10.0` |
-| `LLM_MODEL` | Default Ollama model for answers | `qwen3.5:9b` |
+| `APP_VERSION` | Application version shown in UI and API | `0.11.0` |
+| `LLM_MODEL` | Default answer model | `qwen3.5:9b` |
 | `EMBED_MODEL` | Embedding model | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Host root mounted into the container | `C:/` |
 | `HOST_FS_MOUNT` | Mount point inside the container | `/hostfs/c` |
@@ -233,35 +258,44 @@ The app displays the host path in the UI, while the container uses the mapped in
 | `HOST_DOCS_PATH` | Host documents path shown in UI | `C:\Temp\PDF` |
 | `OLLAMA_BASE_URL` | Ollama endpoint used by the app | `http://ollama:11434` |
 
+## Search scanned PDFs
+
+In Docker, set `LOCALRAG_PDF_OCR=1` in `.env` for Web or `.env.server` for Server. Rebuild with your usual Compose command and `--build`. LocalRAG reads Russian and English scans locally and cites the original PDF page. Changing this setting rebuilds the index. If you use an embedding API, the service also receives the recognized text during indexing.
+
+## Connect model APIs
+
+Web and Server support separate OpenAI-compatible endpoints for answers and embeddings. You can keep search on your PC and use a model on another machine for answers. Both roles run locally by default.
+
+- For answers, set `LLM_MODEL`, `LOCALRAG_ANSWER_API_BASE_URL` and optionally `LOCALRAG_ANSWER_API_KEY`. The provider receives the question, instructions, retrieved passages and source names.
+- For search, set `EMBED_MODEL`, `LOCALRAG_EMBEDDING_API_BASE_URL` and optionally `LOCALRAG_EMBEDDING_API_KEY`. Indexing can send document text and file names at startup. Search sends queries. Changing the embedding model or endpoint requires a new index.
+
+Use `.env` for Web or `.env.server` for Server. Check the document folder first. Supply exact model IDs and a base URL such as `https://models.example.org/v1` for each enabled role. To offer multiple answer models, include the default and other IDs in `LOCALRAG_ALLOWED_MODELS`, separated by commas. Keep keys private. With API answers, run just the application using `docker compose up -d --build --no-deps localrag-app` for Web or `docker compose --env-file .env.server -f docker-compose.server.yml up -d --build --no-deps localrag` for Server. [API requirements](docs/server/api-v1-contract.md#optional-model-apis).
+
+Web starts with `HOST_DOCS_PATH` for new API connections. Check this folder before restarting.
+
 ## Quality, Tests, and Release Gate
 
-Run the regular test suite:
+Run the local tests from the project root.
 
 ```sh
 pytest -q
 ```
 
-Run release smoke against a running stack:
+Check the benchmark files offline. This command sends no questions and loads no model.
 
 ```sh
-python scripts/release_check.py --base-url http://localhost:7860 --expected-model qwen3.5:9b
+python scripts/benchmark_contract.py --seed eval/benchmarks/rag_eval_extended.v3.json --manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --preflight
 ```
 
-Run the extended RAG eval:
+Dataset 3.0.0 asks which edition of the 1987 primer was published. With the public files, expect exit code 1. Independent review is pending and the private source packet is excluded. Exit code 2 indicates an input error.
 
-```sh
-python scripts/model_eval.py --base-url http://localhost:7860 --seed-file eval/rag_eval_extended.json --models qwen3.5:9b --output temp/extended_eval.json
-```
+Use the [Server v2](docs/server/server-v1-evaluation.md) and [Web v2](docs/server/web-v2-evaluation.md) procedures separately for the same candidate. Each requires all 30 answers and an independent review of every claim. Web also requires evidence from the original retrieval. The optional CI job checks an existing Web report.
 
-Assert the quality gate:
-
-```sh
-python scripts/assert_eval_gate.py --report temp/extended_eval.json --model qwen3.5:9b --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
-```
-
-The development pipeline also includes a live quality-gate step for a running release candidate environment.
+The [Web smoke test](RELEASE.md#release-smoke-checklist) sends one question to a running instance. Run it only on an approved test system with the expected model and document directory.
 
 ## API Endpoints
+
+The endpoints below belong to local Web. Server clients use [API v1](docs/server/api-v1-contract.md).
 
 - `GET /` — web interface
 - `POST /api/ask` — ask a question

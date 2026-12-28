@@ -1,11 +1,10 @@
 ﻿fastapi
+starlette<1
 uvicorn[standard]
 jinja2
 python-multipart
 requests
 langchain-community
-chromadb
-gradio
 sentence-transformers
 watchdog
 pypdf

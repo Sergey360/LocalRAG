@@ -1,4 +1,6 @@
 venv
+.venv/
+.venv-cli/
 temp
 dist
 vectorstore/
@@ -9,6 +11,17 @@ __pycache__/
 .pytest_cache/
 .pytest_role_run/
 .env
+.env.server
+secrets/
+api-key
+client.json
+client-keys.json
+*-client.json
+*.key
+localrag-api-keys.json
+server-keys.json
+*.egg-info/
+build/
 localrag_role_icons_selected_set_512.zip
 localrag_role_icons_selected_set_512/
 DOC_PROGRESS.md

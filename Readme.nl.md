@@ -23,7 +23,6 @@
     <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
     <img src="https://img.shields.io/badge/FAISS-vector%20search-7B61FF" alt="FAISS">
     <img src="https://img.shields.io/badge/docker-compose-2496ED" alt="Docker Compose">
-    <img src="https://img.shields.io/badge/CUDA-GPU-76B900?logo=nvidia&logoColor=white" alt="CUDA GPU">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
     <img src="https://img.shields.io/badge/UI-5%20languages-6A5ACD" alt="5 UI languages">
   </p>
@@ -44,7 +43,7 @@ Veel RAG-demo's zien er goed uit op een schone voorbeelddataset en vallen uit el
 
 Het project is bewust gebouwd rond praktische beperkingen:
 
-- documentverwerking blijft lokaal
+- standaard lokale verwerking van documenten
 - meertalige vraagbeantwoording is een kernvereiste
 - antwoorden moeten uitlegbaar zijn en aan bronnen gekoppeld blijven
 - retrieval moet OCR-zware PDF's en gemengde corpora aankunnen
@@ -91,12 +90,12 @@ Het project is bewust gebouwd rond praktische beperkingen:
 ```mermaid
 flowchart LR
     A["Documenten\nPDF DOCX TXT Markdown HTML Code"] --> B["Loaders en splitters"]
-    B --> C["Embeddings\nmultilingual-e5-large"]
+    B --> C["Embeddings\nlokaal of via API"]
     C --> D["FAISS-index"]
     Q["Vraag van gebruiker"] --> E["Hybride retrieval en reranking"]
     D --> E
     E --> F["Role-aware prompt builder"]
-    F --> G["Lokale Ollama-model"]
+    F --> G["Ollama of antwoord-API"]
     G --> H["Antwoord"]
     E --> I["Source provenance\nbestand pagina regels"]
     I --> H
@@ -129,7 +128,7 @@ De waarde van dit project zit niet alleen in de stacklijst. Het interessante wer
 
 Dit project weerspiegelt de engineering trade-offs die ik belangrijk vind:
 
-- `Privacy-first local AI`: documenten blijven op de machine.
+- Bestanden en de FAISS-index blijven bij jou. Als je een model via een API koppelt, ontvangt de gekozen dienst gegevens.
 - `Grounded answers`: provenance is belangrijker dan flitsende generatie.
 - `Multilingual product thinking`: interface- en antwoordtaal zijn verschillende concerns.
 - `Pragmatic release discipline`: tests, smoke, eval en quality gates doen er allemaal toe.
@@ -143,13 +142,13 @@ Dit project weerspiegelt de engineering trade-offs die ik belangrijk vind:
 - Ingebouwde antwoordrollen: Analist, Engineer, Archivaris.
 - Bewerkbare role prompts, role artwork en server-side shared custom roles.
 - Ingebouwde Ollama model manager in het instellingenvenster.
-- Release-waardige retrievalpipeline gevalideerd met een uitgebreide eval-set van 30 vragen.
+- Een set van 30 vragen voor afzonderlijke beoordelingen van Server en Web. Beide beoordelingen staan nog open.
 
 ## Standaard Runtime Voor Dit Project
 
 Huidige releasegerichte defaults:
 
-- App-versie: `0.10.0`
+- App-versie: `0.11.0`
 - Standaard antwoordmodel: `qwen3.5:9b`
 - Embedding-model: `intfloat/multilingual-e5-large`
 - Windows host-documentpad: `C:\Temp\PDF`
@@ -157,11 +156,26 @@ Huidige releasegerichte defaults:
 - App-URL: `http://localhost:7860`
 - API-docs: `http://localhost:7860/docs`
 
-Aanbevolen antwoordmodellen worden in de app met hardwareadvies getoond: `qwen3.5:4b` (licht), `qwen3.5:9b` (gebalanceerde standaard), `gemma4:12b` (kwaliteit), `granite4.2:8b` (experimentele RAG) en `qwen3.6:27b` (experimenteel werkstation). Eerder geinstalleerde Ollama-modellen blijven selecteerbaar.
+Het standaardmodel voor antwoorden is `qwen3.5:9b`. Kies `qwen3.5:4b` voor een kleinere download. De catalogus bevat ook `gemma4:12b`, `granite4.2:8b` en twee modellen voor werkstations, [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) en [Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB). Eerder geïnstalleerde modellen blijven beschikbaar.
+
+Voor Web met Qwen 4 zet je `LLM_MODEL=qwen4:35b-a3b` in `.env` voordat je Compose start. Heb je de Ollama-versie vastgelegd, gebruik dan `OLLAMA_TAG=0.40.26`. Web downloadt het gekozen lokale model. Je kunt Qwen 4 ook later via Modellen downloaden en als standaard instellen. Zie de [pc-handleiding](docs/server/linux-nas.ru.md#выбор-модели-ответов) voor Server.
+
+Stel bij een nieuwe Web-installatie de documentenmap in het [Qwen 4-voorbeeld](.env.qwen4.example) in en sla het bestand op als `.env`. Behoud bij een upgrade je eigen instellingen.
 
 De embeddingcatalogus bevat `intfloat/multilingual-e5-large` (stabiele standaard), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B` en optioneel `google/embeddinggemma-300m`. Een ander model of een nieuwe adapterversie bouwt de FAISS-index opnieuw op; voor EmbeddingGemma moet ook de Hugging Face-licentie worden geaccepteerd.
 
 ## Snelle Start
+
+Wil je zelf een server opzetten? Kies de [handleiding voor Docker Desktop op een pc met NVIDIA](docs/server/linux-nas.ru.md#пк-с-nvidia-и-docker-desktop) of de [snelstartgids voor Linux en NAS](docs/server/linux-nas.ru.md#первый-запуск-на-cpu). Beide zijn in het Russisch. Op je pc kun je bestaande Ollama-modellen en de E5-cache gebruiken.
+
+Draait [LocalRAG Server](docs/server/linux-nas.ru.md) al? Voer deze opdrachten uit in de hoofdmap van het project in een nieuwe Python-omgeving (3.10 of hoger). Vul je serveradres en het pad naar je sleutelbestand voor vragen in. Vraag de beheerder welke diensten documenten en vragen verwerken. De instructies voor de lokale webapp staan hieronder.
+
+```sh
+python -m pip install .
+localrag ask "Wanneer moet het rapport klaar zijn?" --language nl --server https://rag.example.org --key-file ~/secrets/query.key
+```
+
+Sla het serveradres en het pad naar het sleutelbestand voor volgende vragen op met `localrag init --server https://rag.example.org --key-file ~/secrets/query.key`.
 
 ### Standaard Windows-Flow
 
@@ -175,20 +189,28 @@ De embeddingcatalogus bevat `intfloat/multilingual-e5-large` (stabiele standaard
 
 3. Controleer `.env.example`; maak alleen een `.env` aan als je overrides nodig hebt.
 4. Plaats je documenten in `C:\Temp\PDF`.
-5. Start de stack:
+5. Start LocalRAG Web. Standaard gebruikt LocalRAG de CPU om te zoeken en antwoorden te genereren. De benodigde hoeveelheid geheugen en de snelheid hangen af van de gekozen modellen.
 
    ```sh
    docker compose up -d --build
    ```
 
-6. Of gebruik de release-first startscripts:
+   Als Docker toegang heeft tot een NVIDIA-videokaart, kun je in plaats van de vorige opdracht de volgende uitvoeren om GPU-versnelling in te schakelen. Gebruik deze opdracht ook na een update om de GPU te blijven gebruiken.
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.web.gpu.yml up -d --build
+   ```
+
+   Voer de eerste opdracht in dezelfde projectmap uit om terug te schakelen naar de CPU. Laat de volumes staan om de modellen opnieuw te gebruiken.
+
+6. Voor gebruik met de CPU kun je ook de startscripts gebruiken.
 
    ```powershell
    .\start_localrag.bat
    ```
 
    ```bash
-   ./start_localrag.sh
+   bash start_localrag.sh
    ```
 
    Development mode zet je expliciet aan:
@@ -198,10 +220,12 @@ De embeddingcatalogus bevat `intfloat/multilingual-e5-large` (stabiele standaard
    ```
 
    ```bash
-   ./start_localrag.sh dev
+   bash start_localrag.sh dev
    ```
 
 7. Open de UI op `http://localhost:7860`.
+
+Web werkt zonder wachtwoord. Compose koppelt de poorten van Web en Ollama aan `127.0.0.1` op deze pc. Gebruik [Server met toegangssleutels](docs/server/linux-nas.ru.md#удалённый-доступ-обновление-и-резервная-копия) om documenten met andere computers te delen.
 
 ### Linux of Een Aangepast Pad
 
@@ -218,8 +242,8 @@ De app toont het hostpad in de UI, terwijl de container het gemapte interne pad 
 
 | Variabele | Doel | Standaard |
 | --- | --- | --- |
-| `APP_VERSION` | Applicatieversie in UI en API | `0.10.0` |
-| `LLM_MODEL` | Standaard Ollama-model voor antwoorden | `qwen3.5:9b` |
+| `APP_VERSION` | Applicatieversie in UI en API | `0.11.0` |
+| `LLM_MODEL` | Standaardmodel voor antwoorden | `qwen3.5:9b` |
 | `EMBED_MODEL` | Embedding-model | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Host-root die in de container wordt gemount | `C:/` |
 | `HOST_FS_MOUNT` | Mountpoint in de container | `/hostfs/c` |
@@ -227,35 +251,44 @@ De app toont het hostpad in de UI, terwijl de container het gemapte interne pad 
 | `HOST_DOCS_PATH` | Hostpad dat in de UI wordt getoond | `C:\Temp\PDF` |
 | `OLLAMA_BASE_URL` | Ollama-endpoint dat door de app wordt gebruikt | `http://ollama:11434` |
 
+## Gescande pdf’s doorzoeken
+
+Stel in Docker `LOCALRAG_PDF_OCR=1` in via `.env` voor Web of `.env.server` voor Server. Voer de gebruikelijke Compose-opdracht uit met `--build`. LocalRAG herkent Russische en Engelse tekst lokaal en verwijst naar de oorspronkelijke pdf-pagina. Als de instelling verandert, wordt de index opnieuw opgebouwd. Een gekoppelde embedding-API ontvangt bij het indexeren ook de herkende tekst.
+
+## Modellen via een API koppelen
+
+In Web en Server kun je aparte diensten met een OpenAI-compatibele API gebruiken voor antwoorden en zoekopdrachten. Standaard werken beide modellen lokaal.
+
+- Stel voor antwoorden `LLM_MODEL`, `LOCALRAG_ANSWER_API_BASE_URL` en zo nodig `LOCALRAG_ANSWER_API_KEY` in. De dienst ontvangt de vraag, instructies, gevonden passages en bronnamen.
+- Stel voor zoeken `EMBED_MODEL`, `LOCALRAG_EMBEDDING_API_BASE_URL` en zo nodig `LOCALRAG_EMBEDDING_API_KEY` in. De dienst ontvangt bij het indexeren tekst en bestandsnamen, mogelijk al bij het opstarten, en later de zoekopdrachten. Een ander zoekmodel of adres vereist een nieuwe index.
+
+Controleer de documentmap voordat je start. Gebruik `.env` voor Web of `.env.server` voor Server. Geef per dienst de exacte modelnaam en de basis-URL op, bijvoorbeeld `https://models.example.org/v1`. Houd de sleutels privé. [API-vereisten](docs/server/api-v1-contract.md#optional-model-apis).
+
+Bij een nieuwe API-verbinding gebruikt Web de map in `HOST_DOCS_PATH`. Controleer die map voordat u opnieuw start.
+
 ## Kwaliteit, Tests en Release Gate
 
-Draai de reguliere testsuite:
+Voer de lokale tests uit vanuit de hoofdmap van het project.
 
 ```sh
 pytest -q
 ```
 
-Draai release smoke tegen een actieve stack:
+Controleer de benchmarkbestanden offline. De opdracht laadt geen model en verstuurt geen vragen.
 
 ```sh
-python scripts/release_check.py --base-url http://localhost:7860 --expected-model qwen3.5:9b
+python scripts/benchmark_contract.py --seed eval/benchmarks/rag_eval_extended.v3.json --manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --preflight
 ```
 
-Draai de uitgebreide RAG-eval:
+In versie 3.0.0 gaat vraag 30 over het druknummer van het leesboekje uit 1987. Met de meegeleverde bestanden is afsluitcode 1 te verwachten. De onafhankelijke beoordeling staat nog open en het besloten bronpakket ontbreekt in de openbare uitgave. Code 2 wijst op een invoerfout.
 
-```sh
-python scripts/model_eval.py --base-url http://localhost:7860 --seed-file eval/rag_eval_extended.json --models qwen3.5:9b --output temp/extended_eval.json
-```
+Controleer dezelfde kandidaat afzonderlijk volgens de procedures voor [Server v2](docs/server/server-v1-evaluation.md) en [Web v2](docs/server/web-v2-evaluation.md). Voor elke interface zijn alle 30 antwoorden en een onafhankelijke beoordeling van elke bewering nodig. Web vereist ook gegevens uit de oorspronkelijke zoekopdracht. De optionele CI-taak controleert een bestaand Web-rapport.
 
-Controleer de quality gate:
-
-```sh
-python scripts/assert_eval_gate.py --report temp/extended_eval.json --model qwen3.5:9b --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
-```
-
-De ontwikkelpipeline bevat ook een live quality-gate-stap voor een draaiende release candidate-omgeving.
+De [Web-smoketest](RELEASE.md#release-smoke-checklist) stuurt één vraag naar een draaiende instantie. Gebruik hiervoor een goedgekeurde testomgeving met het verwachte model en de juiste documentenmap.
 
 ## API-Endpoints
+
+De onderstaande routes horen bij de lokale webapp. Gebruik voor de server [API v1](docs/server/api-v1-contract.md).
 
 - `GET /` — webinterface
 - `POST /api/ask` — stel een vraag

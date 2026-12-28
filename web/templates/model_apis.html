@@ -1,0 +1,35 @@
+{% macro api_notice(answer='', embedding='', notice_id='') -%}
+{% if answer or embedding %}
+<dl class="model-api-notice"{% if notice_id %} id="{{ notice_id }}"{% endif %}>
+    {% if answer %}
+    <dt>{{ t('model_api_answer') }}</dt>
+    <dd><bdi dir="ltr">{{ answer }}</bdi> {{ t('model_api_answer_data') }}</dd>
+    {% endif %}
+    {% if embedding %}
+    <dt>{{ t('model_api_search') }}</dt>
+    <dd><bdi dir="ltr">{{ embedding }}</bdi> {{ t('model_api_search_data') }}</dd>
+    {% endif %}
+</dl>
+{% endif %}
+{%- endmacro %}
+
+{% macro api_guide() -%}
+<details class="model-catalog model-api-guide">
+    <summary>{{ t('model_api_setup') }}</summary>
+    <p>{{ t('model_api_owner') }}</p>
+    <dl class="model-api-vars">
+        {% for role, name, prefix in [('answer_model', 'LLM_MODEL', 'LOCALRAG_ANSWER'),
+                                      ('search_model', 'EMBED_MODEL', 'LOCALRAG_EMBEDDING')] %}
+        <dt>{{ t(role) }}</dt>
+        <dd>
+            <code dir="ltr">{{ name }}</code>
+            <code dir="ltr">{{ prefix }}_API_BASE_URL</code>
+            <code dir="ltr">{{ prefix }}_API_KEY</code>
+        </dd>
+        {% endfor %}
+    </dl>
+    <p><code dir="ltr">LOCALRAG_ALLOWED_MODELS</code> — {{ t('model_api_allowed') }}</p>
+    <p>{{ t('model_api_address') }} <code dir="ltr">http://host.docker.internal:1234/v1</code></p>
+    <p>{{ t('model_api_restart') }}</p>
+</details>
+{%- endmacro %}

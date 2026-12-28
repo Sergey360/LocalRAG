@@ -1,0 +1,103 @@
+{% set direction = 'rtl' if lang == 'he' else 'ltr' %}
+{% from "model_apis.html" import api_notice with context %}
+{% set apis = model_apis | default({}, true) %}
+{% set answer_host = apis.get('answer') %}
+{% set search_host = apis.get('embedding') %}
+{% if not fragment %}
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ direction }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="htmx-config" content='{"allowScriptTags":false,"allowEval":false,"historyEnabled":false,"selfRequestsOnly":true}'>
+    <title>{{ t('server_title') }} · LocalRAG Server</title>
+    <link rel="icon" href="{{ static_url('favicon.ico') }}">
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
+    <link rel="stylesheet" href="{{ static_url('server.css') }}">
+    <script defer src="{{ static_url('js/htmx.min.js') }}"></script>
+    <script defer src="{{ static_url('js/sources.js') }}"></script>
+    <script defer src="{{ static_url('js/ask-time.js') }}"></script>
+    <script defer src="{{ static_url('js/server.js') }}"></script>
+</head>
+<body>
+{% endif %}
+<main id="app" lang="{{ lang }}" dir="{{ direction }}">
+    <header class="app-header">
+        <div class="app-brand">
+            <img src="{{ static_url('logo.png') }}" class="app-logo" alt="" width="50" height="50">
+            <strong class="app-title" dir="ltr">LocalRAG <span>Server</span></strong>
+        </div>
+        {% include "language_switch.html" %}
+    </header>
+    <form id="ask-form" class="card ask-card" method="post" action="/api/ask" autocomplete="off" data-reselect="{{ t('server_reselect') }}"
+          hx-post="/api/ask" hx-target="#response" hx-sync="#app:drop">
+        <fieldset id="query-fields">
+            <h1 class="query-title">{{ t('server_title') }}</h1>
+            <div class="field">
+                <label for="question">{{ t('question_label') }}</label>
+                <textarea id="question" name="question" rows="3" dir="auto" required
+                          maxlength="{{ max_question_chars }}" placeholder="{{ t('server_example') }}"></textarea>
+            </div>
+            <div class="query-grid">
+                <div class="field">
+                    <label for="role">{{ t('role_label') }}</label>
+                    <select id="role" name="role" dir="auto">
+                        {% for value, label in roles %}
+                        <option value="{{ value }}" dir="auto">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="model">{{ t('answer_model') }}</label>
+                    <select id="model" name="model" dir="auto" aria-describedby="auto-model-hint">
+                        <option value="">{{ t('server_auto') }}</option>
+                        {% for model in models %}
+                        <option value="{{ model }}" dir="ltr">{{ model }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="input-hint" id="auto-model-hint">{{ t('auto_model_hint') }}</span>
+                </div>
+            </div>
+            <details id="query-options">
+                <summary>{{ t('server_options') }} <span class="limit-hint">{{ t('fragment_limit') }} <bdi id="query-limit">{{ top_k }}</bdi></span></summary>
+                <div class="query-grid">
+                    {% for field, title, options in [('role_style', 'settings_role_style', styles),
+                                                     ('answer_language', 'settings_answer_language', languages)] %}
+                    <div class="field">
+                        <label for="{{ field }}">{{ t(title) }}</label>
+                        <select id="{{ field }}" name="{{ field }}">
+                            <option value="">{{ t('server_auto') }}</option>
+                            {% for value, label in options %}
+                            <option value="{{ value }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endfor %}
+                    <div class="field">
+                        <label for="topk">{{ t('server_fragments') }} <bdi dir="ltr">(1–{{ max_top_k }})</bdi></label>
+                        <input type="number" id="topk" name="topk" value="{{ top_k }}" min="1" max="{{ max_top_k }}"
+                               step="1" inputmode="numeric" required aria-describedby="topk-error">
+                        <span id="topk-error" class="failed" role="alert" hidden>{{ t('server_topk_error').format(max=max_top_k) }}</span>
+                    </div>
+                    {% if can_debug %}
+                    <label class="debug-toggle"><input type="checkbox" name="debug_mode" value="1"> {{ t('server_debug_option') }}</label>
+                    {% endif %}
+                </div>
+            </details>
+            {{ api_notice(answer_host, search_host, 'query-api-notice') }}
+            <div class="actions">
+                <span class="request-state">
+                    <span id="request-status" role="status" data-loading="{{ t('loading_generic') }}"
+                          data-failure="{{ t('server_request_failed') }}"></span><bdi dir="ltr" class="ask-time" aria-hidden="true"></bdi>
+                </span>
+                <button id="ask-btn" type="submit" class="primary"
+                        {% if answer_host or search_host %}aria-describedby="query-api-notice"{% endif %}>{{ t('ask_button') }}</button>
+            </div>
+        </fieldset>
+    </form>
+    {% with response_id="response" %}{% include "query_result.html" %}{% endwith %}
+</main>
+{% if not fragment %}
+</body>
+</html>
+{% endif %}

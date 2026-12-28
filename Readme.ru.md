@@ -23,7 +23,6 @@
     <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
     <img src="https://img.shields.io/badge/FAISS-vector%20search-7B61FF" alt="FAISS">
     <img src="https://img.shields.io/badge/docker-compose-2496ED" alt="Docker Compose">
-    <img src="https://img.shields.io/badge/CUDA-GPU-76B900?logo=nvidia&logoColor=white" alt="CUDA GPU">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
     <img src="https://img.shields.io/badge/UI-5%20languages-6A5ACD" alt="5 UI languages">
   </p>
@@ -32,23 +31,17 @@
 </table>
 </div>
 
-LocalRAG — это локальное приложение Retrieval-Augmented Generation для ответов по приватным файлам на вашем компьютере. Это независимый инженерный проект, сфокусированный на локальных AI-системах, мультиязычном UX, качестве retrieval, прозрачности ответов и инженерной дисциплине релизов.
+LocalRAG отвечает на вопросы по вашим файлам и показывает, где нашёл ответ. Откройте папку в веб-интерфейсе или подключитесь к общему серверу через CLI. По умолчанию поиск и ответы работают на вашем компьютере. Для каждой задачи можно отдельно [подключить модель по API](docs/server/linux-nas.ru.md#модели-по-api).
 
-## Предпросмотр Интерфейса
+## Как выглядит приложение
 
 ![Главный экран LocalRAG](assets/screenshots/localrag-home-en.png)
 
-## Зачем Нужен Проект
+## Пример вопроса
 
-Многие RAG-демо выглядят хорошо только на чистом игрушечном наборе данных и разваливаются на реальных локальных папках: смешанные форматы, шумный OCR, мультиязычный контент, непоследовательные имена файлов и слабая трассировка источников. LocalRAG — попытка решить эту задачу честно.
+В расписании на второй странице написано «Теплоход „Орион“ отходит от причала 41». Спросите «От какого причала отходит теплоход „Орион“?». Рядом с ответом можно сверить название файла, страницу и сам отрывок. Если расписание отсканировано, сначала [включите распознавание PDF](docs/server/linux-nas.ru.md#поиск-по-сканам-pdf).
 
-Проект намеренно строится вокруг практических ограничений:
-
-- документы обрабатываются только локально
-- вопросы и ответы поддерживают несколько языков
-- ответы должны быть объяснимыми и привязанными к источнику
-- retrieval должен выдерживать OCR-heavy PDF и смешанный корпус
-- релизные проверки должны измерять качество ответа, а не только запуск сервера
+Для проверки задайте и вопрос, на который в расписании нет ответа, например о цене билета. Если модель назвала сумму, проверьте, есть ли она в источнике. Само наличие ссылки не гарантирует точности.
 
 ## Технологический Стек
 
@@ -91,12 +84,12 @@ LocalRAG — это локальное приложение Retrieval-Augmented 
 ```mermaid
 flowchart LR
     A["Документы\nPDF DOCX TXT Markdown HTML Code"] --> B["Загрузчики и разбиение"]
-    B --> C["Эмбеддинги\nmultilingual-e5-large"]
+    B --> C["Эмбеддинги\nлокально или по API"]
     C --> D["FAISS index"]
     Q["Вопрос пользователя"] --> E["Гибридный retrieval и reranking"]
     D --> E
     E --> F["Role-aware prompt builder"]
-    F --> G["Локальная модель Ollama"]
+    F --> G["Ollama или API ответов"]
     G --> H["Ответ"]
     E --> I["Source provenance\nфайл страница строки"]
     I --> H
@@ -129,7 +122,7 @@ flowchart LR
 
 Этот проект отражает инженерные компромиссы, которые для меня важны:
 
-- `Privacy-first local AI`: документы остаются на машине.
+- Файлы и индекс остаются у вас. Внешние модели получают данные только при явном подключении.
 - `Grounded answers`: provenance важнее, чем эффектная генерация.
 - `Multilingual product thinking`: язык интерфейса и язык ответа — разные сущности.
 - `Pragmatic release discipline`: важны тесты, smoke, eval и quality gates.
@@ -143,13 +136,11 @@ flowchart LR
 - Встроенные роли ответа: Аналитик, Инженер, Архивариус.
 - Редактируемые role prompts, role artwork и server-side shared custom roles.
 - Встроенный менеджер моделей Ollama в окне настроек.
-- Retrieval-пайплайн уровня релиза, проверенный расширенным eval-набором из 30 вопросов.
+- Набор из 30 вопросов для отдельных проверок Server и Web. Приёмка обоих интерфейсов ещё впереди.
 
-## Базовый Runtime Проекта
+## Настройки по умолчанию
 
-Текущие release-oriented defaults:
-
-- Версия приложения: `0.10.0`
+- Версия приложения: `0.11.0`
 - Модель ответа по умолчанию: `qwen3.5:9b`
 - Модель эмбеддингов: `intfloat/multilingual-e5-large`
 - Хостовый путь к документам для Windows: `C:\Temp\PDF`
@@ -157,11 +148,26 @@ flowchart LR
 - URL приложения: `http://localhost:7860`
 - API docs: `http://localhost:7860/docs`
 
-Рекомендованные модели ответов показаны в приложении вместе с требованиями к железу: `qwen3.5:4b` (лёгкий профиль), `qwen3.5:9b` (сбалансированная модель по умолчанию), `gemma4:12b` (качество), `granite4.2:8b` (экспериментальный RAG) и `qwen3.6:27b` (экспериментальный профиль для рабочей станции). Ранее установленные модели Ollama остаются доступными для выбора.
+По умолчанию на вопросы отвечает `qwen3.5:9b`. Если памяти мало, выберите `qwen3.5:4b`. В каталоге также есть `gemma4:12b`, `granite4.2:8b` и две модели для мощных ПК. Загрузка [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) занимает 18–19 ГБ, [Qwen 4](https://ollama.com/library/qwen4/tags) — 37 ГБ. Ранее установленные модели остаются в списке.
+
+Чтобы сразу запустить Web с Qwen 4, укажите `LLM_MODEL=qwen4:35b-a3b` в `.env` перед запуском Compose. Если в этом файле уже указана версия Ollama, обновите её до `OLLAMA_TAG=0.40.26`. Web скачает выбранную локальную модель. Можно сделать это позже в разделе «Модели» и назначить Qwen 4 моделью по умолчанию. Для Server см. [инструкцию для ПК](docs/server/linux-nas.ru.md#выбор-модели-ответов).
+
+Для новой установки Web укажите папку документов в [готовом профиле Qwen 4](.env.qwen4.example) и сохраните его как `.env`. При обновлении сохраните свои настройки.
 
 В каталог эмбеддингов входят `intfloat/multilingual-e5-large` (стабильная модель по умолчанию), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B` и опциональная `google/embeddinggemma-300m`. При смене модели или версии адаптера FAISS-индекс перестраивается; для EmbeddingGemma также нужно принять лицензию на Hugging Face.
 
 ## Быстрый Старт
+
+Для **нового сервера** выберите [ПК с NVIDIA и Docker Desktop](docs/server/linux-nas.ru.md#пк-с-nvidia-и-docker-desktop) или [запуск на CPU](docs/server/linux-nas.ru.md#первый-запуск-на-cpu). На ПК можно [подключить установленные модели Ollama и E5](docs/server/linux-nas.ru.md#установленные-модели-на-пк) без повторного скачивания.
+
+Если [LocalRAG Server](docs/server/linux-nas.ru.md) уже запущен, откройте корень проекта в новом окружении Python 3.10+. Подставьте адрес сервера и путь к выданному файлу ключа для вопросов. О том, какие данные получает модель, уточните у владельца сервера. Инструкции для локального Web приведены ниже.
+
+```sh
+python -m pip install .
+localrag ask "К какому сроку нужно сдать отчёт?" --language ru --server https://rag.example.org --key-file ~/secrets/query.key
+```
+
+Чтобы задавать следующие вопросы без этих флагов, сохраните адрес и путь к ключу командой `localrag init --server https://rag.example.org --key-file ~/secrets/query.key`.
 
 ### Стандартный Сценарий Для Windows
 
@@ -175,20 +181,28 @@ flowchart LR
 
 3. Проверьте `.env.example`; создавайте `.env` только если нужны overrides.
 4. Положите документы в `C:\Temp\PDF`.
-5. Запустите стек:
+5. Запустите LocalRAG Web. По умолчанию для поиска и генерации ответов используется процессор. Требования к памяти и скорость работы зависят от выбранных моделей.
 
    ```sh
    docker compose up -d --build
    ```
 
-6. Или используйте release-first стартовые скрипты:
+   Чтобы включить ускорение на видеокарте NVIDIA или сохранить его при обновлении, используйте следующую команду вместо предыдущей. У Docker должен быть доступ к видеокарте.
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.web.gpu.yml up -d --build
+   ```
+
+   Чтобы вернуться к работе на процессоре, выполните первую команду в той же папке. Сохраните тома Docker, чтобы не скачивать модели заново.
+
+6. Для запуска на процессоре также можно воспользоваться скриптами.
 
    ```powershell
    .\start_localrag.bat
    ```
 
    ```bash
-   ./start_localrag.sh
+   bash start_localrag.sh
    ```
 
    Режим разработки включается явно:
@@ -198,10 +212,12 @@ flowchart LR
    ```
 
    ```bash
-   ./start_localrag.sh dev
+   bash start_localrag.sh dev
    ```
 
 7. Откройте UI: `http://localhost:7860`.
+
+Web работает без пароля. Compose привязывает порты Web и Ollama к `127.0.0.1` на этом ПК. Для доступа с других компьютеров используйте [Server с ключами](docs/server/linux-nas.ru.md#удалённый-доступ-обновление-и-резервная-копия).
 
 ### Linux Или Нестандартный Путь
 
@@ -218,8 +234,8 @@ flowchart LR
 
 | Переменная | Назначение | Значение по умолчанию |
 | --- | --- | --- |
-| `APP_VERSION` | Версия приложения в UI и API | `0.10.0` |
-| `LLM_MODEL` | Модель Ollama для ответов | `qwen3.5:9b` |
+| `APP_VERSION` | Версия приложения в UI и API | `0.11.0` |
+| `LLM_MODEL` | Модель для ответов | `qwen3.5:9b` |
 | `EMBED_MODEL` | Модель эмбеддингов | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | Корень хоста, монтируемый в контейнер | `C:/` |
 | `HOST_FS_MOUNT` | Точка монтирования внутри контейнера | `/hostfs/c` |
@@ -227,35 +243,44 @@ flowchart LR
 | `HOST_DOCS_PATH` | Хостовый путь, показываемый в UI | `C:\Temp\PDF` |
 | `OLLAMA_BASE_URL` | Адрес Ollama для приложения | `http://ollama:11434` |
 
+## Поиск по сканам PDF
+
+В Docker укажите `LOCALRAG_PDF_OCR=1` в `.env` для Web или в `.env.server` для Server. Повторите команду запуска Compose с флагом `--build`. LocalRAG распознаёт сканы на русском и английском языках на вашем ПК и указывает страницу исходного PDF. При смене режима индекс перестраивается. Если вы подключили эмбеддинги по API, сервис получит и распознанный текст. [Как включить распознавание](docs/server/linux-nas.ru.md#поиск-по-сканам-pdf).
+
+## Модели по API
+
+В Web и Server можно отдельно подключить модели ответов и поиска через API, совместимый с OpenAI. Например, оставьте поиск на ПК, а вопросы отправляйте модели на другой машине. Без дополнительных настроек обе модели работают локально.
+
+- Для ответов укажите `LLM_MODEL`, `LOCALRAG_ANSWER_API_BASE_URL` и, если нужен ключ, `LOCALRAG_ANSWER_API_KEY`. Сервис получит вопрос, инструкции и найденные фрагменты с названиями источников.
+- Для поиска укажите `EMBED_MODEL`, `LOCALRAG_EMBEDDING_API_BASE_URL` и при необходимости `LOCALRAG_EMBEDDING_API_KEY`. Сервис получит тексты и имена файлов уже при индексации, а затем поисковые запросы. Смена модели или адреса поиска потребует нового индекса.
+
+Перед запуском проверьте папку документов и адреса в `.env` для Web или `.env.server` для Server. Для каждой роли укажите точное имя модели и базовый адрес, например `https://models.example.org/v1`. Выбор доступен в разделе «Модели». [Примеры настроек и запуск без Ollama](docs/server/linux-nas.ru.md#модели-по-api).
+
+При новом подключении Web берёт папку из `HOST_DOCS_PATH`. Проверьте её до перезапуска.
+
 ## Качество, Тесты и Release Gate
 
-Запуск обычного тестового набора:
+Запустите локальные тесты из корня проекта.
 
 ```sh
 pytest -q
 ```
 
-Проверка release smoke на запущенном стеке:
+Проверьте файлы эталона локально. Команда не загружает модель и не отправляет вопросы.
 
 ```sh
-python scripts/release_check.py --base-url http://localhost:7860 --expected-model qwen3.5:9b
+python scripts/benchmark_contract.py --seed eval/benchmarks/rag_eval_extended.v3.json --manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --preflight
 ```
 
-Запуск расширенного RAG eval:
+В наборе 3.0.0 вопрос № 30 касается номера издания «Букваря» 1987 года. С файлами из поставки ожидается код выхода 1. Набор ждёт независимой проверки, а закрытый комплект источников в поставку не входит. Код 2 указывает на ошибку во входных данных.
 
-```sh
-python scripts/model_eval.py --base-url http://localhost:7860 --seed-file eval/rag_eval_extended.json --models qwen3.5:9b --output temp/extended_eval.json
-```
+Для одной версии приложения пройдите проверки [Server v2](docs/server/server-v1-evaluation.md) и [Web v2](docs/server/web-v2-evaluation.md) по отдельности. Для каждого интерфейса нужны 30 ответов и независимая проверка всех утверждений. Для Web нужна также связь ответа с исходным поиском. Необязательное задание CI проверяет уже собранный отчёт Web.
 
-Проверка quality gate:
-
-```sh
-python scripts/assert_eval_gate.py --report temp/extended_eval.json --model qwen3.5:9b --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
-```
-
-В development pipeline также есть live quality-gate шаг для уже поднятого release candidate environment.
+[Контрольный запрос Web](RELEASE.md#release-smoke-checklist) отправляет один вопрос работающему приложению. Запускайте его на согласованном стенде с указанными моделью и каталогом документов.
 
 ## API-Эндпоинты
+
+Ниже перечислены маршруты локального Web. Для сервера используйте [API v1](docs/server/api-v1-contract.md).
 
 - `GET /` — web interface
 - `POST /api/ask` — задать вопрос
@@ -274,6 +299,7 @@ python scripts/assert_eval_gate.py --report temp/extended_eval.json --model qwen
 - `tests/` — API, retrieval, role и eval-related tests
 - `scripts/model_eval.py` — runner для расширенного eval
 - `scripts/assert_eval_gate.py` — проверка release quality threshold
+- `docs/server-api-cli-concept.ru.md` — концепция LocalRAG Server, JSON API и CLI
 - `RELEASE.md` — release checklist и packaging notes
 
 ## Лицензия

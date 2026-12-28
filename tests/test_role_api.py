@@ -1,5 +1,8 @@
-﻿from fastapi.testclient import TestClient
+﻿import json
+import os
+
 import pytest
+from fastapi.testclient import TestClient
 
 import main
 
@@ -288,6 +291,81 @@ def test_custom_roles_profile_api_roundtrip():
     fetched = get_resp.json()
     assert fetched["custom_roles"][0]["name"] == "Strategist"
     assert fetched["custom_roles"][0]["default_model"] == "llama3"
+
+
+STORED_ROLE = {"id": "custom-reviewer", "name": "Reviewer", "prompt": "PRIVATE_SAVED",
+               "answer_language": "ru", "default_model": "local/team:small", "default_style": "detailed"}
+
+
+@pytest.mark.parametrize("body", [
+    b'{"custom_roles":', b'{}', b'null', b'["PRIVATE_INPUT"]',
+    b'{"custom_roles": null}', b'{"custom_roles": "PRIVATE_INPUT"}',
+    b'{"custom_roles": [null]}',
+    json.dumps({"custom_roles": [STORED_ROLE, {"id": "custom-b", "name": "PRIVATE_INPUT"}]}).encode(),
+    json.dumps({"custom_roles": [STORED_ROLE, {**STORED_ROLE, "id": "CUSTOM-reviewer"}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "id": "analyst"}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "prompt": ["PRIVATE_INPUT"]}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "default_model": "invalid model"}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "default_style": "unknown"}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "answer_language": "unknown"}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "answerLanguage": "nl"}]}).encode(),
+    json.dumps({"custom_roles": [{**STORED_ROLE, "name": "\ud800"}]}).encode(),
+    b'{"custom_roles": [{"name": "PRIVATE_INPUT"}], "custom_roles": []}',
+], ids=["truncated", "missing", "null", "root-array", "null-roles", "string-roles", "null-entry",
+        "partial", "duplicate-id", "builtin-id", "non-text", "model", "style", "language",
+        "conflicting-alias", "unencodable", "duplicate-field"])
+def test_invalid_profile_replacement_preserves_every_role(body, caplog):
+    main.set_server_custom_roles([STORED_ROLE])
+    original = main.SERVER_PROFILE_FILE.read_bytes()
+    result = client.post("/api/profile/custom-roles", content=body, headers={"Content-Type": "application/json"})
+    assert main.SERVER_PROFILE_FILE.read_bytes() == original
+    assert result.status_code == 422 and result.json()["ok"] is False
+    assert "PRIVATE_" not in result.text + caplog.text
+    assert main.get_server_custom_roles()[0]["prompt"] == STORED_ROLE["prompt"]
+
+
+def test_explicit_empty_profile_is_a_reset():
+    main.set_server_custom_roles([STORED_ROLE])
+    saved = client.post("/api/profile/custom-roles", json={"custom_roles": []})
+    assert saved.status_code == 200 and saved.json()["custom_roles"] == []
+    assert client.get("/api/profile/custom-roles").json()["custom_roles"] == []
+
+
+@pytest.mark.parametrize("operation", ["fsync", "replace"])
+def test_profile_write_failure_keeps_previous_file(monkeypatch, caplog, operation):
+    main.set_server_custom_roles([STORED_ROLE])
+    profile = main.SERVER_PROFILE_FILE
+    before = profile.read_bytes()
+
+    def fail(*args):
+        raise OSError("PRIVATE_STORAGE_PATH")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, operation, fail)
+        result = client.post("/api/profile/custom-roles", json={"custom_roles": []})
+    assert profile.read_bytes() == before
+    assert list(profile.parent.iterdir()) == [profile]
+    assert result.status_code == 500 and result.json()["ok"] is False
+    assert "PRIVATE_" not in result.text + caplog.text
+
+
+def test_linked_profile_writes_to_volume_even_on_first_save(tmp_path, monkeypatch):
+    link = tmp_path / "web-profile.json"
+    destination = tmp_path / "volume" / "server_profile.json"
+    destination.parent.mkdir()
+    try:
+        link.symlink_to(destination)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("File symlinks require Windows developer mode or privilege")
+        raise
+    monkeypatch.setattr(main, "SERVER_PROFILE_FILE", link)
+    for name in ("Reviewer", "Editor"):
+        result = client.post("/api/profile/custom-roles", json={"custom_roles": [{**STORED_ROLE, "name": name}]})
+        assert result.status_code == 200
+        assert link.is_symlink() and link.resolve() == destination
+        assert json.loads(destination.read_bytes())["custom_roles"][0]["name"] == name
+        assert list(destination.parent.iterdir()) == [destination]
 
 
 def test_custom_roles_export_endpoint():

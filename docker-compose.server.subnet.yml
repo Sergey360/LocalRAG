@@ -1,0 +1,6 @@
+# Optional when the Docker engine has no free automatic address pools.
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: ${LOCALRAG_SUBNET:?Set LOCALRAG_SUBNET to an unused private subnet in CIDR notation}

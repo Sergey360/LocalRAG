@@ -1,0 +1,16 @@
+# Use the host's Ollama model files without sharing its keys or server.
+services:
+  ollama:
+    environment:
+      OLLAMA_MODELS: /cached-models
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - type: bind
+        source: ${LOCALRAG_OLLAMA_MODELS:?Set LOCALRAG_OLLAMA_MODELS to the folder containing blobs and manifests}
+        target: /cached-models
+        read_only: true
+        bind:
+          create_host_path: false
+  localrag:
+    environment:
+      LOCALRAG_MODEL_CHANGES_ENABLED: "0"

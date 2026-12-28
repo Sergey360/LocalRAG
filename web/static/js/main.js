@@ -22,12 +22,12 @@
     const MODEL_MANAGER_POLL_MS = 2000;
     const EMBEDDING_MODEL_MANAGER_POLL_MS = 2000;
     const MODEL_POLICY_ORDER = {
-        default: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.6:27b', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct', 'phi3:mini'],
-        en: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.6:27b', 'phi3:mini', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct'],
-        ru: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'qwen3.6:27b', 'granite4.2:8b', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct', 'phi3:mini'],
-        nl: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.6:27b', 'gemma3:12b', 'qwen3:14b', 'aya-expanse:8b', 'qwen2.5:14b', 'phi3:mini'],
-        zh: ['qwen3.5:9b', 'qwen3.5:4b', 'qwen3.6:27b', 'gemma4:12b', 'granite4.2:8b', 'qwen3:14b', 'qwen2.5:14b', 'gemma3:12b', 'aya-expanse:8b', 'phi3:mini'],
-        he: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'qwen3.6:27b', 'granite4.2:8b', 'gemma3:12b', 'aya-expanse:8b', 'qwen3:14b', 'qwen2.5:14b', 'phi3:mini']
+        default: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct', 'phi3:mini'],
+        en: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'phi3:mini', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct'],
+        ru: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'granite4.2:8b', 'qwen3:14b', 'gemma3:12b', 'qwen2.5:14b', 'aya-expanse:8b', 'qwen2.5:7b-instruct', 'phi3:mini'],
+        nl: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'granite4.2:8b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'gemma3:12b', 'qwen3:14b', 'aya-expanse:8b', 'qwen2.5:14b', 'phi3:mini'],
+        zh: ['qwen3.5:9b', 'qwen3.5:4b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'gemma4:12b', 'granite4.2:8b', 'qwen3:14b', 'qwen2.5:14b', 'gemma3:12b', 'aya-expanse:8b', 'phi3:mini'],
+        he: ['qwen3.5:9b', 'qwen3.5:4b', 'gemma4:12b', 'qwen3.8:27b', 'qwen4:35b-a3b', 'qwen3.6:27b', 'granite4.2:8b', 'gemma3:12b', 'aya-expanse:8b', 'qwen3:14b', 'qwen2.5:14b', 'phi3:mini']
     };
     const SETTINGS_DEFAULTS = {
         historyLimit: 12,
@@ -41,14 +41,20 @@
     };
     const CUSTOM_ROLE_ID_PREFIX = 'custom-';
     const CUSTOM_ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-    let askRequestPending = false;
+    let pendingAsk = null;
+    let needsModelChoice = false;
+    let promptDraft;
     let modelManagerPollHandle = null;
     let embeddingModelManagerPollHandle = null;
     let statusPollHandle = null;
+    let statusRead = null;
     let lastModelManagerPayload = null;
     let lastEmbeddingModelManagerPayload = null;
     let lastDocsBrowserPayload = null;
     let activeSettingsTab = 'general';
+    let settingsOpener;
+    let folderRequest = 0;
+    let profileRequest = 0;
 
     function getAppContainer(scope) {
         if (scope instanceof HTMLElement) {
@@ -140,15 +146,6 @@
         return readUiMessage('responseStaleMessage', 'Inputs changed. Submit the question again.');
     }
 
-    function getDocsPathUpdatedMessage(pathValue) {
-        return readUiMessage('docsPathUpdatedMessage', 'Documents path: {path}')
-            .replace('{path}', String(pathValue || ''));
-    }
-
-    function getDocsPathUpdateFailedMessage() {
-        return readUiMessage('docsPathUpdateFailedMessage', 'Failed to update documents path.');
-    }
-
     function getDocsBrowserLoadingMessage() {
         return readUiMessage('docsBrowserLoadingMessage', 'Loading folders...');
     }
@@ -159,10 +156,6 @@
 
     function getDocsBrowserErrorMessage() {
         return readUiMessage('docsBrowserErrorMessage', 'Failed to load folders.');
-    }
-
-    function getDocsInvalidPathMessage() {
-        return readUiMessage('docsInvalidPathMessage', 'Failed to update documents path.');
     }
 
     function stopStatusPolling() {
@@ -190,6 +183,9 @@
     function syncStatusPolling() {
         const statusCard = document.getElementById('status-card');
         const statusCode = statusCard ? String(statusCard.dataset.statusCode || '').trim() : '';
+        const path = statusCard?.querySelector('.docs-path')?.textContent;
+        if (path) showActiveFolder(path);
+        updateAskState();
         if (statusCode === 'indexing' || statusCode === 'loading') {
             startStatusPolling(1400);
             return;
@@ -198,6 +194,45 @@
     }
 
     window.startStatusPolling = startStatusPolling;
+
+    function refreshAfterIndexChange(changed) {
+        // A GET started before the settings POST may still describe the old
+        // folder. Cancel only that read, never a request to rebuild the index.
+        const previousRead = statusRead;
+        statusRead = null;
+        previousRead?.abort();
+        if (changed) {
+            const card = document.getElementById('status-card');
+            card.dataset.statusCode = 'indexing';
+            const label = card.querySelector('.index-state');
+            label.textContent = document.getElementById('documents-panel').dataset.indexing;
+            card.querySelector('.status-meta').replaceChildren(label, card.querySelector('.docs-path'));
+            card.querySelector('#reindex-btn')?.remove();
+            document.getElementById('index-error').hidden = true;
+            updateAskState();
+        }
+        // The background job starts after the POST returns.
+        startStatusPolling(changed ? 350 : 0);
+    }
+
+    function finishIndexRequest(detail) {
+        const command = detail.elt.id === 'reindex-btn';
+        if (!command) statusRead = null;
+        const error = document.getElementById('index-error');
+        if (!error) return;
+        error.hidden = detail.successful;
+        if (!detail.successful) {
+            stopStatusPolling();
+            const notice = error.querySelector('[role=alert]');
+            notice.textContent = command ? notice.dataset.start : notice.dataset.status;
+            return;
+        }
+        if (command) {
+            showAlert(detail.elt.dataset.started);
+            markResponseStale();
+            refreshAfterIndexChange(true);
+        }
+    }
 
     function clampInt(value, min, max, fallback) {
         const parsed = Number.parseInt(String(value), 10);
@@ -229,13 +264,18 @@
         return text || 'role';
     }
 
-    function buildCustomRoleId(name, currentId) {
+    function buildCustomRoleId(name, currentId, usedIds) {
         const existing = normalizeRoleId(currentId);
         if (existing.startsWith(CUSTOM_ROLE_ID_PREFIX)) {
             return existing;
         }
-        const slug = slugifyRoleSegment(name);
-        return CUSTOM_ROLE_ID_PREFIX + slug;
+        const base = (CUSTOM_ROLE_ID_PREFIX + slugifyRoleSegment(name)).slice(0, 64);
+        let id = base;
+        for (let index = 2; usedIds.has(id); index++) {
+            const suffix = '-' + index;
+            id = base.slice(0, 64 - suffix.length) + suffix;
+        }
+        return id;
     }
 
     function normalizeRoleStyle(value) {
@@ -406,6 +446,7 @@
 
     function setCurrentEmbeddingModel(scope, value) {
         const model = String(value || '').trim();
+        document.getElementById('active-search-model').textContent = model;
         const select = getEmbeddingModelSelect(scope);
         const customInput = getEmbeddingModelCustomInput(scope);
         if (select) {
@@ -470,7 +511,6 @@
         if (!value) {
             return;
         }
-        setCurrentEmbeddingModel(root, value);
         setEmbeddingModelControls(value, root);
         if (typeof showAlert === 'function') {
             showAlert(
@@ -553,14 +593,19 @@
         });
 
         activeSettingsTab = matched ? target : 'general';
+        document.querySelector('.settings-body').scrollTop = 0;
         if (!matched && target !== 'general') {
             activateSettingsTab('general', root);
         }
     }
 
-    function getRoleLabelHidden(scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        return root.querySelector('#role-label-hidden') || document.getElementById('role-label-hidden');
+    function activateModelSection(section) {
+        document.querySelectorAll('[data-model-section]').forEach(button => {
+            const active = button.dataset.modelSection === section;
+            button.setAttribute('aria-pressed', String(active));
+            document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
+        });
+        document.querySelector('.settings-body').scrollTop = 0;
     }
 
     function getCustomRoleList(scope) {
@@ -750,11 +795,8 @@
             const description = String(entry.description || '').trim();
             const prompt = String(entry.prompt || '').trim();
             let id = String(entry.id || '').trim().toLowerCase();
-            if (!id || !CUSTOM_ROLE_ID_PATTERN.test(id) || ROLE_KEYS.includes(id)) {
-                id = buildCustomRoleId(name || ('role-' + String(index + 1)), '');
-            }
-            while (usedIds.has(id) || ROLE_KEYS.includes(id)) {
-                id = id + '-x';
+            if (!id.startsWith(CUSTOM_ROLE_ID_PREFIX) || !CUSTOM_ROLE_ID_PATTERN.test(id) || usedIds.has(id)) {
+                id = buildCustomRoleId(name || ('role-' + String(index + 1)), '', usedIds);
             }
             usedIds.add(id);
             normalized.push({
@@ -763,8 +805,8 @@
                 description: description,
                 prompt: prompt,
                 image: normalizeSharedRoleImageChoice(entry.image, scope),
-                answerLanguage: normalizeAnswerLanguageSetting(entry.answerLanguage),
-                defaultModel: normalizePreferredModel(entry.defaultModel),
+                answerLanguage: normalizeAnswerLanguageSetting(entry.answerLanguage || entry.answer_language),
+                defaultModel: normalizePreferredModel(entry.defaultModel || entry.default_model),
                 defaultStyle: normalizeCustomRoleDefaultStyle(entry.defaultStyle || entry.default_style)
             });
         });
@@ -905,46 +947,6 @@
         }) || null;
     }
 
-    function syncCustomRolePrompt(scope, settings) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const hidden = root.querySelector('#custom-role-prompt-hidden') || document.getElementById('custom-role-prompt-hidden');
-        const roleHidden = root.querySelector('#role-hidden') || document.getElementById('role-hidden');
-        const roleLabelHidden = getRoleLabelHidden(root);
-        if (!hidden || !roleHidden) {
-            return;
-        }
-        const role = normalizeRoleId(roleHidden.value);
-        const roleDefinition = getRoleDefinitionById(role, settings || getSettings(), root);
-        const prompts = getRolePromptsForScope(settings || getSettings(), root);
-        const answerLanguageHidden = root.querySelector('#answer-language-hidden') || document.getElementById('answer-language-hidden');
-        const roleStyleHidden = root.querySelector('#role-style-hidden') || document.getElementById('role-style-hidden');
-        const safeSettings = normalizeSettings(settings || getSettings());
-        const effectiveAnswerLanguage = getEffectiveAnswerLanguageForRole(roleDefinition, safeSettings, root);
-        const effectiveRoleStyle = getEffectiveRoleStyleForRole(roleDefinition, safeSettings);
-        if (roleStyleHidden) {
-            roleStyleHidden.value = effectiveRoleStyle;
-        }
-        if (roleDefinition && !roleDefinition.builtin) {
-            hidden.value = roleDefinition.prompt || '';
-            if (roleLabelHidden) {
-                roleLabelHidden.value = roleDefinition.name || role;
-            }
-            if (answerLanguageHidden) {
-                answerLanguageHidden.value = effectiveAnswerLanguage;
-            }
-            applyPreferredModel(safeSettings, root, roleDefinition);
-            return;
-        }
-        hidden.value = prompts[normalizeRoleKey(role)] || '';
-        if (roleLabelHidden && roleDefinition) {
-            roleLabelHidden.value = roleDefinition.name || role;
-        }
-        if (answerLanguageHidden) {
-            answerLanguageHidden.value = effectiveAnswerLanguage;
-        }
-        applyPreferredModel(safeSettings, root, roleDefinition);
-    }
-
     function refreshSettingsDefaultsFromDom() {
         const historyHidden = document.getElementById('history-limit-hidden');
         const roleStyleHidden = document.getElementById('role-style-hidden');
@@ -1001,7 +1003,9 @@
             }
             const parsed = JSON.parse(raw);
             const normalized = normalizeSettings(parsed);
-            normalized.customRoles = serverRoles.length ? serverRoles : normalized.customRoles;
+            if (getJsonScriptElement('server-profile-data', document) || serverRoles.length) {
+                normalized.customRoles = serverRoles;
+            }
             return normalized;
         } catch (_) {
             const defaults = normalizeSettings(SETTINGS_DEFAULTS);
@@ -1023,8 +1027,9 @@
         };
         try {
             localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
+            return true;
         } catch (_) {
-            // Ignore storage failures (private mode / quota / disabled storage).
+            return false;
         }
     }
 
@@ -1035,22 +1040,14 @@
         return window.LocalRagSettings;
     }
 
-    function getCurrentSettingsState(scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const modal = root.querySelector('#settings-modal') || document.getElementById('settings-modal');
-        if (modal && !modal.hidden) {
-            return collectSettingsFromModal(root);
-        }
-        return getSettings();
-    }
-
-    function syncServerCustomRolesToSettings(customRoles, scope, baseSettings) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const settings = normalizeSettings(baseSettings || getCurrentSettingsState(root));
-        settings.customRoles = normalizeCustomRoles(customRoles, root);
-        window.LocalRagSettings = settings;
-        saveSettings(settings);
-        applySettingsToUi(settings, root);
+    function syncServerCustomRolesToSettings(customRoles, scope) {
+        // Refreshing or importing shared roles does not apply the open dialog.
+        const settings = getSettings();
+        settings.customRoles = normalizeCustomRoles(customRoles, scope);
+        setDraftCustomRoles(settings.customRoles, scope);
+        renderCustomRoleList(scope);
+        clearCustomRoleEditor(scope);
+        applyQuestionSettings(settings, scope);
         return settings;
     }
 
@@ -1139,7 +1136,7 @@
             return;
         }
         const roles = getAllRoleDefinitions(settings || getSettings(), root);
-        const hidden = root.querySelector('#role-hidden') || document.getElementById('role-hidden');
+        const hidden = document.getElementById('role-hidden');
         const selectedRadio = root.querySelector('input[name="role-selector"]:checked')
             || document.querySelector('input[name="role-selector"]:checked');
         const requestedRole = normalizeRoleId(
@@ -1158,17 +1155,13 @@
             return ''
                 + '<label class="role-card' + selectedClass + '" for="role-' + roleId + '">'
                 + '  <input type="radio" id="role-' + roleId + '" name="role-selector" value="' + roleId + '"' + checked + '>'
-                + '  <img src="' + imageSrc + '" alt="' + roleName + '">'
+                + '  <img src="' + imageSrc + '" alt="">'
                 + '  <span class="role-copy">'
-                + '    <span class="role-name-row"><span class="role-name">' + roleName + '</span></span>'
+                + '    <span class="role-name" dir="auto">' + roleName + '</span>'
                 + '    <span class="role-note">' + roleDescription + '</span>'
                 + '  </span>'
                 + '</label>';
         }).join('');
-
-        if (hidden) {
-            hidden.value = selectedRole;
-        }
     }
 
     function getCurrentCustomRoleFormData(scope) {
@@ -1346,7 +1339,7 @@
             }
             return false;
         }
-        const targetId = buildCustomRoleId(role.name, role.id);
+        const targetId = buildCustomRoleId(role.name, role.id, new Set(draft.map(entry => entry.id)));
         const nextRole = {
             id: targetId,
             name: role.name,
@@ -1392,10 +1385,6 @@
         });
         setDraftCustomRoles(remaining, root);
         renderCustomRoleList(root);
-        const hidden = root.querySelector('#role-hidden') || document.getElementById('role-hidden');
-        if (hidden && hidden.value === targetId) {
-            hidden.value = 'analyst';
-        }
         clearCustomRoleEditor(root);
         if (typeof showAlert === 'function') {
             showAlert(getSettingsText('settings_custom_roles_deleted', root, 'Role deleted.'), 'info', 2500);
@@ -1405,7 +1394,7 @@
     function applyPreferredModel(settings, scope, roleDefinition) {
         const root = scope instanceof HTMLElement ? scope : document;
         const modelEl = root.querySelector('#model') || document.getElementById('model');
-        if (!modelEl || modelEl.disabled) {
+        if (needsModelChoice || !modelEl || modelEl.disabled) {
             return;
         }
         const targetModel = getResolvedModelForRole(roleDefinition || null, settings, root);
@@ -1457,6 +1446,15 @@
 
     function escapeAttribute(value) {
         return escapeHtml(value).replaceAll('`', '&#96;');
+    }
+
+    function showModelStatus(select) {
+        const retry = document.getElementById('model-retry');
+        select.hidden = select.disabled;
+        retry.hidden = !select.disabled;
+        document.getElementById('model-manager-open').hidden = !select.hasAttribute('data-empty');
+        document.getElementById('model-status').textContent = select.disabled
+            ? select.options[0].textContent : '';
     }
 
     function refreshModelSelect() {
@@ -1579,35 +1577,38 @@
         const pullBusy = !!pullState.active;
 
         if (!models.length) {
-            container.innerHTML = '<p class="muted models-empty">' + escapeHtml(getModelText('models_no_installed', root, 'No installed models yet.')) + '</p>';
+            const status = data.ok === false ? 'models_unavailable' : 'models_no_installed';
+            container.innerHTML = '<p class="muted models-empty">' + escapeHtml(getModelText(status, root)) + '</p>';
             return;
         }
 
         container.innerHTML = models.map(function (model) {
             const modelName = String(model.name || '');
+            const managed = container.hasAttribute('data-api') || model.source === 'api';
             const isDefault = activeDefault === modelName;
+            const preferred = preferredModel === modelName;
             const metaItems = buildModelMetaItems(model, root)
                 .map(function (item) {
                     return '<span class="model-meta-item">' + escapeHtml(item) + '</span>';
                 })
                 .join('');
-            const badges = isDefault
+            const badges = isDefault && !preferred
                 ? '<span class="model-badge">' + escapeHtml(getModelText('models_default_badge', root, 'Default')) + '</span>'
                 : '';
             return ''
                 + '<article class="model-card">'
                 + '  <div class="model-card-head">'
-                + '    <div class="model-card-title"><strong><code>' + escapeHtml(modelName) + '</code></strong></div>'
-                + '    <div class="model-badges">' + badges + '</div>'
+                + '    <div class="model-card-title"><strong><code dir="ltr">' + escapeHtml(modelName) + '</code></strong></div>'
+                + (badges ? '<div class="model-badges">' + badges + '</div>' : '')
                 + '  </div>'
-                + '  <div class="model-card-meta">' + metaItems + '</div>'
+                + (metaItems ? '<div class="model-card-meta">' + metaItems + '</div>' : '')
                 + '  <div class="model-card-actions">'
-                + '    <button type="button" class="' + (isDefault ? 'outline' : 'primary') + '" data-model-action="set-default-model" data-model-name="' + escapeAttribute(modelName) + '">'
-                +         escapeHtml(isDefault ? getModelText('models_default_active', root, 'Default in this browser') : getModelText('models_use_default', root, 'Use by default'))
+                + '    <button type="button" class="outline" aria-pressed="' + preferred + '" data-model-action="set-default-model" data-model-name="' + escapeAttribute(modelName) + '">'
+                +         escapeHtml(preferred ? getModelText('models_default_active', root, 'Default in this browser') : getModelText('models_use_default', root, 'Use by default'))
                 + '    </button>'
-                + '    <button type="button" class="outline" data-model-action="delete-model" data-model-name="' + escapeAttribute(modelName) + '"' + (pullBusy ? ' disabled' : '') + '>'
+                + (managed ? '' : '    <button type="button" class="outline" data-model-action="delete-model" data-model-name="' + escapeAttribute(modelName) + '"' + (pullBusy ? ' disabled' : '') + '>'
                 +         escapeHtml(getModelText('models_delete_button', root, 'Delete'))
-                + '    </button>'
+                + '    </button>')
                 + '  </div>'
                 + '</article>';
         }).join('');
@@ -1662,7 +1663,7 @@
             if (isInstalled) {
                 badges.push('<span class="model-badge is-installed">' + escapeHtml(getModelText('models_installed_badge', root, 'Installed')) + '</span>');
             }
-            const actionButton = isInstalled
+            const actionButton = isInstalled || data.ok === false
                 ? ''
                 : '<button type="button" class="primary" data-model-action="pull-model" data-model-name="' + escapeAttribute(modelName) + '"' + (pullState.active ? ' disabled' : '') + '>'
                     + escapeHtml(isActivePull ? getModelText('models_pull_active', root, 'Downloading') : getModelText('models_pull_button', root, 'Download'))
@@ -1831,17 +1832,21 @@
     }
 
     function applyPreferredModelSetting(modelName, scope) {
+        needsModelChoice = false;
+        const selected = document.getElementById('model-hidden');
+        const previous = selected.value;
         const settings = normalizeSettings(getSettings());
         settings.preferredModel = normalizePreferredModel(modelName);
         window.LocalRagSettings = settings;
-        saveSettings(settings);
+        const persisted = saveSettings(settings);
         applyPreferredModel(settings, scope || document);
         syncModel(scope || document);
         updateAskState();
-        markResponseStale();
+        if (previous !== selected.value) markResponseStale();
         if (lastModelManagerPayload) {
             renderModelManager(lastModelManagerPayload, scope || document);
         }
+        return persisted;
     }
 
     function clearPreferredModelIfMatches(modelName, scope) {
@@ -1864,7 +1869,9 @@
         const payload = await response.json();
         if (!response.ok) {
             const message = payload && payload.message ? payload.message : response.statusText;
-            throw new Error(message || 'Request failed');
+            const error = new Error(message || 'Request failed');
+            error.code = payload?.code;
+            throw error;
         }
         return payload;
     }
@@ -1881,24 +1888,30 @@
         window.URL.revokeObjectURL(url);
     }
 
-    async function loadServerCustomRoles(scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
+    async function refreshSharedRoles() {
+        const request = ++profileRequest;
         const payload = await fetchJson('/api/profile/custom-roles');
-        return setServerProfile({ custom_roles: payload.custom_roles }, root).customRoles;
+        // A slow response must not wipe a role the user has started editing.
+        if (request !== profileRequest || !Array.isArray(payload.custom_roles)) return;
+        const roles = setServerProfile({ custom_roles: payload.custom_roles }, document).customRoles;
+        syncServerCustomRolesToSettings(roles, document);
     }
 
     async function saveServerCustomRoles(roles, scope) {
         const root = scope instanceof HTMLElement ? scope : document;
+        ++profileRequest;
         const payload = await fetchJson('/api/profile/custom-roles', {
             method: 'POST',
+            signal: AbortSignal.timeout(30000),
             headers: {
                 'Accept': 'application/json',
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({
-                custom_roles: normalizeCustomRoles(roles, root)
-            })
+            body: JSON.stringify({ custom_roles: roles })
         });
+        if (!payload.ok || !Array.isArray(payload.custom_roles)) {
+            throw new Error(readUiMessage('requestFailed'));
+        }
         return setServerProfile({ custom_roles: payload.custom_roles }, root).customRoles;
     }
 
@@ -1916,17 +1929,39 @@
     async function importServerCustomRoles(file, scope) {
         const root = scope instanceof HTMLElement ? scope : document;
         const rawText = await file.text();
+        const invalid = getSettingsText('settings_custom_roles_import_invalid', root, 'Invalid custom roles JSON.');
         let parsed = null;
         try {
             parsed = JSON.parse(rawText);
         } catch (_) {
-            throw new Error(getSettingsText('settings_custom_roles_import_invalid', root, 'Invalid custom roles JSON.'));
+            throw new Error(invalid);
         }
         const rawRoles = Array.isArray(parsed)
             ? parsed
             : (parsed && typeof parsed === 'object' ? (parsed.custom_roles || parsed.customRoles) : null);
-        if (!Array.isArray(rawRoles)) {
-            throw new Error(getSettingsText('settings_custom_roles_import_invalid', root, 'Invalid custom roles JSON.'));
+        if (!Array.isArray(rawRoles) || ('custom_roles' in parsed && 'customRoles' in parsed)) {
+            throw new Error(invalid);
+        }
+        if (!rawRoles.length &&
+            !window.confirm(getSettingsText('settings_custom_roles_reset_confirm', root, 'Reset all shared custom roles?'))) {
+            return null;
+        }
+        // Validate the full import on the server before any lossy normalization.
+        // Older exports can omit IDs. Reserve all explicit IDs before assigning those.
+        const ids = new Set();
+        for (const role of rawRoles) {
+            if (!role || typeof role !== 'object' || Array.isArray(role)) {
+                throw new Error(invalid);
+            }
+            if (typeof role.id === 'string') {
+                ids.add(role.id.trim().toLowerCase());
+            }
+        }
+        for (const role of rawRoles) {
+            if (role.id === undefined || role.id === '') {
+                role.id = buildCustomRoleId(role.name || role.label, '', ids);
+                ids.add(role.id);
+            }
         }
         const customRoles = await saveServerCustomRoles(rawRoles, root);
         return syncServerCustomRolesToSettings(customRoles, root);
@@ -1945,8 +1980,11 @@
         if (!card) {
             return;
         }
-        if (overlay) {
+        ++folderRequest;
+        if (overlay && !overlay.hidden) {
             overlay.hidden = true;
+            setBackgroundInert(overlay, false);
+            document.getElementById('settings-docs-picker-btn').focus({ preventScroll: true });
         }
         card.hidden = true;
         card.dataset.currentPath = '';
@@ -1985,6 +2023,7 @@
         card.dataset.parentPath = parentPath;
         current.textContent = currentPath;
         lastDocsBrowserPayload = payload || null;
+        getDocsBrowserUseButton(root).disabled = !currentPath;
         if (upButton) {
             upButton.disabled = !parentPath;
         }
@@ -2006,10 +2045,6 @@
             button.className = 'docs-browser-item';
             button.setAttribute('data-docs-browser-path', targetPath);
 
-            const icon = document.createElement('span');
-            icon.className = 'docs-browser-item-icon';
-            icon.textContent = 'DIR';
-
             const copy = document.createElement('span');
             copy.className = 'docs-browser-item-copy';
 
@@ -2019,11 +2054,11 @@
 
             const pathLabel = document.createElement('span');
             pathLabel.className = 'docs-browser-item-path';
+            pathLabel.dir = 'ltr';
             pathLabel.textContent = targetPath;
 
             copy.appendChild(title);
             copy.appendChild(pathLabel);
-            button.appendChild(icon);
             button.appendChild(copy);
             list.appendChild(button);
         });
@@ -2038,18 +2073,29 @@
             return;
         }
 
-        if (overlay) {
-            overlay.hidden = false;
-        }
+        const request = ++folderRequest;
+        const search = getDocsBrowserSearch(root);
+        overlay.hidden = false;
         card.hidden = false;
+        setBackgroundInert(overlay, true);
+        card.dataset.currentPath = '';
+        card.dataset.parentPath = '';
+        getDocsBrowserUseButton(root).disabled = true;
+        getDocsBrowserUpButton(root).disabled = true;
+        lastDocsBrowserPayload = null;
+        search.value = '';
+        search.focus();
+        getDocsBrowserCurrent(root).textContent = pathValue;
         list.innerHTML = '<p class="muted docs-browser-empty">' + escapeHtml(getDocsBrowserLoadingMessage()) + '</p>';
 
         const rawPath = String(pathValue || '').trim();
         const url = rawPath ? '/api/fs/dirs?path=' + encodeURIComponent(rawPath) : '/api/fs/dirs';
         try {
             const payload = await fetchJson(url);
+            if (request !== folderRequest || !card.isConnected) return;
             renderDocsBrowser(payload, root);
         } catch (error) {
+            if (request !== folderRequest || !card.isConnected) return;
             const message = error instanceof Error ? error.message : getDocsBrowserErrorMessage();
             list.innerHTML = '<p class="muted docs-browser-empty">' + escapeHtml(message) + '</p>';
             if (typeof showAlert === 'function') {
@@ -2058,103 +2104,33 @@
         }
     }
 
-    async function updateDocsPathRequest(pathValue, scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const docsPath = String(pathValue || '').trim();
-        if (!docsPath) {
-            throw new Error(getDocsInvalidPathMessage());
-        }
-        const payload = await fetchJson('/api/docs-path', {
-            method: 'POST',
-            headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ docs_path: docsPath })
-        });
-        const input = getDocsPathInput(root);
-        if (input && payload && payload.docs_path) {
-            input.value = payload.docs_path;
-            input.dataset.currentValue = payload.docs_path;
-        }
-        if (window.htmx) {
-            const statusCard = document.getElementById('status-card');
-            if (statusCard) {
-                window.htmx.trigger(statusCard, 'refreshStatus');
-            }
-        }
-        if (window.startStatusPolling) {
-            window.startStatusPolling();
-        }
-        if (typeof showAlert === 'function') {
-            showAlert(
-                getDocsPathUpdatedMessage(payload && payload.docs_path ? payload.docs_path : docsPath),
-                'info',
-                3500
-            );
-        }
-        return payload;
+    function showActiveFolder(path) {
+        const input = getDocsPathInput(document);
+        const editing = !document.getElementById('settings-modal').hidden;
+        if (!editing || input.value === input.dataset.currentValue) input.value = path;
+        input.dataset.currentValue = path;
+        document.getElementById('active-folder').textContent = path;
+        const shown = document.querySelector('#status-card .docs-path');
+        if (shown && shown.textContent !== path) shown.textContent = path;
     }
 
-    async function updateRuntimeConfigRequest(config, scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const payload = config && typeof config === 'object' ? config : {};
-        const requestBody = {};
-
-        if (Object.prototype.hasOwnProperty.call(payload, 'docsPath')) {
-            const docsPath = String(payload.docsPath || '').trim();
-            if (!docsPath) {
-                throw new Error(getDocsInvalidPathMessage());
-            }
-            requestBody.docs_path = docsPath;
-        }
-
-        if (Object.prototype.hasOwnProperty.call(payload, 'embeddingModel')) {
-            const embeddingModel = String(payload.embeddingModel || '').trim();
-            if (!embeddingModel) {
-                throw new Error(
-                    getSettingsText('settings_embedding_model_invalid', root, 'Enter an embedding model.')
-                );
-            }
-            requestBody.embedding_model = embeddingModel;
-        }
-
-        const responsePayload = await fetchJson('/api/runtime-config', {
+    async function updateRuntimeConfigRequest(changes) {
+        const result = await fetchJson('/api/runtime-config', {
             method: 'POST',
-            headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(requestBody)
+            signal: AbortSignal.timeout(30000),
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify(changes)
         });
-
-        const docsPathInput = getDocsPathInput(root);
-        if (docsPathInput && responsePayload && responsePayload.docs_path) {
-            docsPathInput.value = responsePayload.docs_path;
-            docsPathInput.dataset.currentValue = responsePayload.docs_path;
+        if (!result.ok || !Object.keys(changes).every(key => typeof result[key] === 'string' && result[key].trim())) {
+            throw new Error(readUiMessage('requestFailed'));
         }
-
-        if (responsePayload && responsePayload.embedding_model) {
-            setCurrentEmbeddingModel(root, responsePayload.embedding_model);
-            setEmbeddingModelControls(responsePayload.embedding_model, root);
-            loadEmbeddingModelManager(root, { silent: true });
+        if (result.docs_path) showActiveFolder(result.docs_path);
+        if (result.embedding_model && getEmbeddingModelSelect(document)) {
+            setCurrentEmbeddingModel(document, result.embedding_model);
+            setEmbeddingModelControls(result.embedding_model, document);
         }
-
-        if (window.htmx) {
-            const statusCard = document.getElementById('status-card');
-            if (statusCard) {
-                window.htmx.trigger(statusCard, 'refreshStatus');
-            }
-        }
-
-        if (responsePayload && responsePayload.changed && window.startStatusPolling) {
-            window.startStatusPolling();
-        }
-
-        if (typeof showAlert === 'function' && responsePayload && responsePayload.message) {
-            showAlert(responsePayload.message, 'info', 4500);
-        }
-        return responsePayload;
+        refreshAfterIndexChange(result.changed);
+        if (result.message) showAlert(result.message, 'info', 4500);
     }
 
     async function loadModelManager(scope, options) {
@@ -2162,22 +2138,23 @@
         const installed = root.querySelector('#installed-models-list') || document.getElementById('installed-models-list');
         const recommended = root.querySelector('#recommended-models-list') || document.getElementById('recommended-models-list');
         const config = options && typeof options === 'object' ? options : {};
-        const previousPull = lastModelManagerPayload && lastModelManagerPayload.pull
-            ? Object.assign({}, lastModelManagerPayload.pull)
-            : null;
-        if (!installed || !recommended) {
+        if (!installed) {
             return;
         }
         if (!config.silent) {
             const loadingText = escapeHtml(getLoadingMessage());
             installed.innerHTML = '<p class="muted models-empty">' + loadingText + '</p>';
-            recommended.innerHTML = '<p class="muted models-empty">' + loadingText + '</p>';
+            if (recommended) recommended.innerHTML = installed.innerHTML;
         }
         try {
             const payload = await fetchJson('/api/models/data');
             renderModelManager(payload, root);
-            if (previousPull && previousPull.active && payload.pull && !payload.pull.active) {
-                refreshModelSelect();
+            // The manager can see an updated catalogue before the question form does.
+            if (payload.ok && (!payload.pull || !payload.pull.active)) {
+                const shown = new Set(getAvailableModelNames(root));
+                if (shown.size !== payload.installed.length || payload.installed.some(item => !shown.has(item.name))) {
+                    refreshModelSelect();
+                }
             }
             if (payload.pull && payload.pull.active) {
                 scheduleModelManagerPoll(root);
@@ -2186,9 +2163,11 @@
             }
         } catch (error) {
             clearModelManagerPoll();
-            const message = error instanceof Error ? error.message : getModelText('models_unavailable', root, 'Models unavailable');
+            const message = getModelText('models_unavailable', root, 'Models unavailable');
             installed.innerHTML = '<p class="muted models-empty">' + escapeHtml(message) + '</p>';
-            recommended.innerHTML = '<p class="muted models-empty">' + escapeHtml(getModelText('models_no_recommended', root, 'No recommended models.')) + '</p>';
+            if (recommended) {
+                recommended.innerHTML = '<p class="muted models-empty">' + escapeHtml(getModelText('models_no_recommended', root, 'No recommended models.')) + '</p>';
+            }
             renderPullStatus({}, root);
         }
     }
@@ -2302,7 +2281,6 @@
                 body: JSON.stringify({ model: modelName })
             });
             clearPreferredModelIfMatches(modelName, root);
-            refreshModelSelect();
             await loadModelManager(root, { silent: true });
             if (typeof showAlert === 'function') {
                 showAlert(payload.message || getModelText('models_delete_button', root, 'Delete'), 'info', 3500);
@@ -2314,31 +2292,37 @@
         }
     }
 
-    function applySettingsToUi(settings, scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
+    function applyQuestionSettings(settings, root) {
+        document.getElementById('history-limit-hidden').value = String(settings.historyLimit);
+        document.getElementById('debug-mode-hidden').value = settings.debugMode ? '1' : '0';
+        renderRoleSelector(settings, root);
+        syncRole(root, settings, false);
+        updateRoleSelection(root);
+        updateAskState();
+    }
+
+    function displayPromptDraft(answerLanguage, root) {
+        promptDraft.answerLanguage = answerLanguage;
+        const values = getRolePromptsForScope(promptDraft, root);
+        ROLE_KEYS.forEach(function (role) {
+            getRolePromptInput(role, root).value = values[role];
+        });
+        updateRolePromptScopeLabel(answerLanguage, root);
+    }
+
+    function keepPromptDraft(root) {
+        // The select already has its new value when the change event fires.
+        // The text fields still belong to the language last displayed.
+        const lang = getEffectiveAnswerLanguage(promptDraft.answerLanguage, root);
+        const values = {};
+        ROLE_KEYS.forEach(function (role) {
+            values[role] = getRolePromptInput(role, root).value;
+        });
+        promptDraft.rolePromptsByLang[lang] = normalizeRolePromptMap(values, getDefaultRolePrompts(root, lang));
+    }
+
+    function fillBrowserPreferences(settings, root) {
         const safe = normalizeSettings(settings);
-        const rolePrompts = getRolePromptsForScope(safe, root);
-        const effectiveAnswerLanguage = getEffectiveAnswerLanguage(safe.answerLanguage, root);
-        const currentEmbeddingModel = getCurrentEmbeddingModel(root);
-
-        const historyLimitHidden = root.querySelector('#history-limit-hidden') || document.getElementById('history-limit-hidden');
-        const answerLanguageHidden = root.querySelector('#answer-language-hidden') || document.getElementById('answer-language-hidden');
-        const roleStyleHidden = root.querySelector('#role-style-hidden') || document.getElementById('role-style-hidden');
-        const debugModeHidden = root.querySelector('#debug-mode-hidden') || document.getElementById('debug-mode-hidden');
-
-        if (historyLimitHidden) {
-            historyLimitHidden.value = String(safe.historyLimit);
-        }
-        if (answerLanguageHidden) {
-            answerLanguageHidden.value = effectiveAnswerLanguage;
-        }
-        if (roleStyleHidden) {
-            roleStyleHidden.value = safe.roleStyle;
-        }
-        if (debugModeHidden) {
-            debugModeHidden.value = safe.debugMode ? '1' : '0';
-        }
-
         const settingsHistory = root.querySelector('#settings-history-limit') || document.getElementById('settings-history-limit');
         const settingsHistoryValue = root.querySelector('#settings-history-limit-value') || document.getElementById('settings-history-limit-value');
         const settingsAnswerLanguage = root.querySelector('#settings-answer-language') || document.getElementById('settings-answer-language');
@@ -2360,27 +2344,18 @@
         if (settingsDebug) {
             settingsDebug.checked = safe.debugMode;
         }
+    }
 
+    function fillSettingsDialog(settings, root) {
+        const safe = normalizeSettings(settings);
+        fillBrowserPreferences(safe, root);
         setDraftCustomRoles(safe.customRoles, root);
-        renderRoleSelector(safe, root);
         renderCustomRoleList(root);
-        refreshCustomRoleDefaultModelSelect(root);
         clearCustomRoleEditor(root);
-        setEmbeddingModelControls(currentEmbeddingModel, root);
-
-        ROLE_KEYS.forEach(function (role) {
-            const input = getRolePromptInput(role, root);
-            if (input) {
-                input.value = rolePrompts[role] || '';
-            }
-        });
-
+        setEmbeddingModelControls(getCurrentEmbeddingModel(root), root);
         applyRoleImages(safe, root);
-        applyPreferredModel(safe, root);
-        updateRolePromptScopeLabel(safe.answerLanguage, root);
-        syncRole(root, safe);
-        updateRoleSelection(root);
-        syncCustomRolePrompt(root, safe);
+        promptDraft = {rolePromptsByLang: safe.rolePromptsByLang};
+        displayPromptDraft(safe.answerLanguage, root);
     }
 
     function collectSettingsFromModal(scope) {
@@ -2392,63 +2367,146 @@
         const answerLanguage = normalizeAnswerLanguageSetting(
             settingsAnswerLanguage ? settingsAnswerLanguage.value : SETTINGS_DEFAULTS.answerLanguage
         );
-        const effectiveAnswerLanguage = getEffectiveAnswerLanguage(answerLanguage, root);
-        const defaultPrompts = getDefaultRolePrompts(root, effectiveAnswerLanguage);
-        const currentSettings = normalizeSettings(getSettings());
-        const rolePromptsByLang = Object.assign({}, currentSettings.rolePromptsByLang || {});
-        const currentRolePrompts = {};
+        keepPromptDraft(root);
         const roleImages = {};
-
         ROLE_KEYS.forEach(function (role) {
-            const input = getRolePromptInput(role, root);
-            currentRolePrompts[role] = input ? input.value : (defaultPrompts[role] || '');
             roleImages[role] = getRoleImageSelect(role, root)
                 ? getRoleImageSelect(role, root).value
                 : normalizeRoleImageChoice(role, '', root);
         });
-
-        rolePromptsByLang[effectiveAnswerLanguage] = normalizeRolePromptMap(currentRolePrompts, defaultPrompts);
 
         return normalizeSettings({
             historyLimit: settingsHistory ? settingsHistory.value : SETTINGS_DEFAULTS.historyLimit,
             answerLanguage: answerLanguage,
             roleStyle: settingsRoleStyle ? settingsRoleStyle.value : SETTINGS_DEFAULTS.roleStyle,
             debugMode: settingsDebug ? settingsDebug.checked : SETTINGS_DEFAULTS.debugMode,
-            rolePromptsByLang: rolePromptsByLang,
+            rolePromptsByLang: promptDraft.rolePromptsByLang,
             roleImages: roleImages,
             customRoles: getDraftCustomRoles(root),
-            preferredModel: currentSettings.preferredModel
+            preferredModel: getSettings().preferredModel
         });
     }
 
-    function buildResetSettings(scope) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const currentSettings = normalizeSettings(getSettings());
-        const effectiveAnswerLanguage = getEffectiveAnswerLanguage(SETTINGS_DEFAULTS.answerLanguage, root);
-        const rolePromptsByLang = Object.assign({}, currentSettings.rolePromptsByLang || {});
 
-        rolePromptsByLang[effectiveAnswerLanguage] = getDefaultRolePrompts(root, effectiveAnswerLanguage);
-
-        return normalizeSettings({
-            historyLimit: SETTINGS_DEFAULTS.historyLimit,
-            answerLanguage: SETTINGS_DEFAULTS.answerLanguage,
-            roleStyle: SETTINGS_DEFAULTS.roleStyle,
-            debugMode: SETTINGS_DEFAULTS.debugMode,
-            rolePromptsByLang: rolePromptsByLang,
-            roleImages: getDefaultRoleImages(root),
-            customRoles: getServerCustomRoles(root),
-            preferredModel: currentSettings.preferredModel
-        });
+    function setSettingsBusy(modal, busy) {
+        modal.setAttribute('aria-busy', String(busy));
+        if (busy) modal.querySelector('.settings-drawer').focus({ preventScroll: true });
+        modal.querySelector('.settings-tabs').inert = busy;
+        modal.querySelector('.settings-body').inert = busy;
+        const save = document.getElementById('settings-save-btn');
+        if (busy) save.dataset.label = save.textContent;
+        save.textContent = busy ? save.dataset.saving : save.dataset.label;
+        save.disabled = busy;
+        document.getElementById('settings-cancel-btn').disabled = busy;
+        document.getElementById('settings-close-btn').disabled = busy;
     }
 
-    function openSettingsModal() {
+    function showSettingsError(message, tab, field) {
+        const error = document.getElementById('settings-error');
+        error.hidden = false;
+        error.textContent = message;
+        if (tab) activateSettingsTab(tab, document);
+        if (tab === 'models') activateModelSection('search');
+        field.focus();
+    }
+
+    async function applySettings() {
+        const modal = document.getElementById('settings-modal');
+        if (modal.hidden || modal.getAttribute('aria-busy') === 'true') return;
+        const error = document.getElementById('settings-error');
+        error.hidden = true;
+        const settings = collectSettingsFromModal(document);
+        const folder = getDocsPathInput(document);
+        const path = folder.value.trim();
+        const canChangeEmbedding = !!getEmbeddingModelSelect(document);
+        const embedding = canChangeEmbedding ? resolveEmbeddingModelSetting(document) : null;
+        if (!path) {
+            showSettingsError(error.dataset.required, 'general', folder);
+            return;
+        }
+        if (canChangeEmbedding && !embedding) {
+            showSettingsError(getSettingsText('settings_embedding_model_invalid', document),
+                'models', getEmbeddingModelCustomInput(document));
+            return;
+        }
+        const changes = {};
+        if (path !== folder.dataset.currentValue) changes.docs_path = path;
+        if (canChangeEmbedding && embedding !== getCurrentEmbeddingModel(document)) changes.embedding_model = embedding;
+        const changeIndex = Object.keys(changes).length > 0;
+        const questionFields = () => new URLSearchParams(new FormData(document.getElementById('ask-form'))).toString();
+        const previous = questionFields();
+
+        ++profileRequest;
+        setSettingsBusy(modal, true);
+        let rolesSaved = false;
+        let failed = false;
+        let invalidFolder = false;
+        try {
+            if (JSON.stringify(settings.customRoles) !== JSON.stringify(getServerCustomRoles(document))) {
+                settings.customRoles = await saveServerCustomRoles(settings.customRoles, document);
+                // This write is independent of the runtime configuration. A retry
+                // must not post the same shared roles again or undo another edit.
+                rolesSaved = true;
+                setDraftCustomRoles(settings.customRoles, document);
+                getSettings().customRoles = settings.customRoles;
+            }
+            if (changeIndex) await updateRuntimeConfigRequest(changes);
+        } catch (failure) {
+            failed = true;
+            invalidFolder = failure?.code === 'invalid_docs_path';
+        } finally {
+            setSettingsBusy(modal, false);
+        }
+        if (failed) {
+            if (rolesSaved) {
+                applyQuestionSettings(getSettings(), document);
+                if (previous !== questionFields()) markResponseStale();
+            }
+            const detail = invalidFolder ? error.dataset.folder : error.dataset.default;
+            const message = (rolesSaved ? error.dataset.partial + ' ' : '') + detail;
+            showSettingsError(message, invalidFolder ? 'general' : null,
+                invalidFolder ? folder : document.getElementById('settings-save-btn'));
+            return;
+        }
+        window.LocalRagSettings = settings;
+        const persisted = saveSettings(settings);
+        applyQuestionSettings(settings, document);
+        if (changeIndex || previous !== questionFields()) markResponseStale();
+        closeSettingsModal();
+        if (!persisted) showAlert(error.dataset.storage, 'error', 6000);
+        refreshHistoryPanel();
+    }
+
+    function setBackgroundInert(layer, inert) {
+        for (const sibling of layer.parentElement.children) {
+            if (sibling !== layer) sibling.inert = inert;
+        }
+    }
+
+    function keepFocusInside(event, dialog) {
+        if (event.key !== 'Tab') return;
+        const controls = Array.from(dialog.querySelectorAll(
+            'a[href], button, summary, select, input, textarea, [tabindex="0"]'
+        )).filter(el => el.tabIndex >= 0 && !el.disabled && !el.closest('[inert]') && el.getClientRects().length);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (!first || !controls.includes(document.activeElement) ||
+            document.activeElement === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+        }
+    }
+
+    function openSettingsModal(opener) {
         const modal = document.getElementById('settings-modal');
         if (!modal) {
             return;
         }
+        settingsOpener = opener;
         modal.hidden = false;
+        setBackgroundInert(modal, true);
         document.body.classList.add('modal-open');
         activateSettingsTab(activeSettingsTab, document);
+        modal.querySelector('[data-settings-tab].is-active').focus({ preventScroll: true });
     }
 
     function closeSettingsModal() {
@@ -2456,8 +2514,13 @@
         if (!modal) {
             return;
         }
+        if (modal.hidden || modal.getAttribute('aria-busy') === 'true') return;
+        ++profileRequest;
         modal.hidden = true;
+        setBackgroundInert(modal, false);
         document.body.classList.remove('modal-open');
+        settingsOpener?.focus({ preventScroll: true });
+        settingsOpener = null;
     }
 
     function refreshHistoryPanel() {
@@ -2490,7 +2553,6 @@
         const answerLanguageSelect = root.querySelector('#settings-answer-language') || document.getElementById('settings-answer-language');
         const customRoleImageSelect = getCustomRoleImageSelect(root);
         const customRoleDefaultModelSelect = getCustomRoleDefaultModelSelect(root);
-        const customRoleDefaultStyleSelect = getCustomRoleDefaultStyleSelect(root);
         const customRolesExportBtn = getCustomRolesExportButton(root);
         const customRolesImportBtn = getCustomRolesImportButton(root);
         const customRolesImportInput = getCustomRolesImportInput(root);
@@ -2505,22 +2567,45 @@
         const docsBrowserBackdrop = root.querySelector('[data-docs-browser-close]') || document.querySelector('[data-docs-browser-close]');
         const settingsTabs = getSettingsTabButtons(root);
 
+        async function openSettings(evt) {
+            document.getElementById('settings-error').hidden = true;
+            fillSettingsDialog(getSettings(), document);
+            if (docsPathInput) docsPathInput.value = docsPathInput.dataset.currentValue;
+            closeDocsBrowser(document);
+            const showModels = evt.currentTarget.id === 'model-manager-open';
+            const showFolder = evt.currentTarget.id === 'folder-settings';
+            activateModelSection('answer');
+            modal.querySelectorAll('.model-catalog').forEach(catalog => { catalog.open = false; });
+            if (showModels) activeSettingsTab = 'models';
+            if (showFolder) activeSettingsTab = 'general';
+            openSettingsModal(evt.currentTarget);
+            if (showModels) refreshModelsBtn.focus({ preventScroll: true });
+            if (showFolder) docsPathInput.focus();
+            loadEmbeddingModelManager(document);
+            loadModelManager(document);
+            try {
+                await refreshSharedRoles();
+            } catch (_) {
+                // Keep current state if the refresh fails; saving still goes through the server.
+            }
+        }
+
         if (openBtn && openBtn.dataset.boundSettings !== '1') {
             openBtn.dataset.boundSettings = '1';
-            openBtn.addEventListener('click', async function (evt) {
-                evt.preventDefault();
-                applySettingsToUi(getSettings(), document);
-                closeDocsBrowser(document);
-                activateSettingsTab(activeSettingsTab, document);
-                openSettingsModal();
-                loadEmbeddingModelManager(document);
-                loadModelManager(document);
-                try {
-                    const customRoles = await loadServerCustomRoles(document);
-                    syncServerCustomRolesToSettings(customRoles, document);
-                } catch (_) {
-                    // Keep current state if the refresh fails; saving still goes through the server.
-                }
+            openBtn.addEventListener('click', openSettings);
+            document.getElementById('model-manager-open').addEventListener('click', openSettings);
+            document.getElementById('folder-settings').addEventListener('click', openSettings);
+            document.getElementById('settings-cancel-btn').addEventListener('click', closeSettingsModal);
+            const rolesPane = modal.querySelector('[data-settings-pane="roles"]');
+            rolesPane.addEventListener('input', () => { ++profileRequest; });
+            rolesPane.addEventListener('click', event => {
+                if (event.target.closest('button')) ++profileRequest;
+            });
+            document.querySelectorAll('[data-model-section]').forEach(button => {
+                button.addEventListener('click', () => activateModelSection(button.dataset.modelSection));
+            });
+            document.getElementById('status-retry').addEventListener('click', function () {
+                window.htmx.trigger('#status-card', 'refreshStatus');
             });
         }
 
@@ -2552,9 +2637,8 @@
         if (answerLanguageSelect && answerLanguageSelect.dataset.boundSettings !== '1') {
             answerLanguageSelect.dataset.boundSettings = '1';
             answerLanguageSelect.addEventListener('change', function () {
-                const currentSettings = collectSettingsFromModal(document);
-                currentSettings.answerLanguage = normalizeAnswerLanguageSetting(answerLanguageSelect.value);
-                applySettingsToUi(currentSettings, document);
+                keepPromptDraft(document);
+                displayPromptDraft(normalizeAnswerLanguageSetting(answerLanguageSelect.value), document);
             });
         }
 
@@ -2667,13 +2751,6 @@
             });
         }
 
-        if (customRoleDefaultStyleSelect && customRoleDefaultStyleSelect.dataset.boundSettings !== '1') {
-            customRoleDefaultStyleSelect.dataset.boundSettings = '1';
-            customRoleDefaultStyleSelect.addEventListener('change', function () {
-                markResponseStale();
-            });
-        }
-
         if (customRolesExportBtn && customRolesExportBtn.dataset.boundSettings !== '1') {
             customRolesExportBtn.dataset.boundSettings = '1';
             customRolesExportBtn.addEventListener('click', async function () {
@@ -2706,7 +2783,9 @@
                     return;
                 }
                 try {
-                    await importServerCustomRoles(file, document);
+                    if (!await importServerCustomRoles(file, document)) {
+                        return;
+                    }
                     if (typeof showAlert === 'function') {
                         showAlert(getSettingsText('settings_custom_roles_import_success', document, 'Custom roles imported.'), 'info', 3000);
                     }
@@ -2769,72 +2848,7 @@
 
         if (saveBtn && saveBtn.dataset.boundSettings !== '1') {
             saveBtn.dataset.boundSettings = '1';
-            saveBtn.addEventListener('click', async function () {
-                const settings = collectSettingsFromModal(document);
-                const draftCustomRoles = getDraftCustomRoles(document);
-                const targetDocsPath = docsPathInput ? String(docsPathInput.value || '').trim() : '';
-                const currentDocsPath = docsPathInput
-                    ? String(docsPathInput.dataset.currentValue || docsPathInput.getAttribute('data-default-path') || '').trim()
-                    : '';
-
-                try {
-                    settings.customRoles = await saveServerCustomRoles(draftCustomRoles, document);
-                } catch (error) {
-                    if (typeof showAlert === 'function') {
-                        showAlert(error instanceof Error ? error.message : String(error), 'error', 4500);
-                    }
-                    return;
-                }
-
-                settings = syncServerCustomRolesToSettings(settings.customRoles, document, settings);
-
-                const targetEmbeddingModel = resolveEmbeddingModelSetting(document);
-                const currentEmbeddingModel = getCurrentEmbeddingModel(document);
-                const runtimeConfig = {};
-
-                if (embeddingModelSelect && String(embeddingModelSelect.value || '').trim() === 'custom' && !targetEmbeddingModel) {
-                    if (typeof showAlert === 'function') {
-                        showAlert(
-                            getSettingsText('settings_embedding_model_invalid', document, 'Enter an embedding model.'),
-                            'error',
-                            4500
-                        );
-                    }
-                    if (embeddingModelCustomInput) {
-                        embeddingModelCustomInput.focus();
-                    }
-                    return;
-                }
-
-                if (docsPathInput && targetDocsPath && targetDocsPath !== currentDocsPath) {
-                    runtimeConfig.docsPath = targetDocsPath;
-                }
-                if (targetEmbeddingModel && targetEmbeddingModel !== currentEmbeddingModel) {
-                    runtimeConfig.embeddingModel = targetEmbeddingModel;
-                }
-
-                if (Object.keys(runtimeConfig).length) {
-                    try {
-                        await updateRuntimeConfigRequest(runtimeConfig, document);
-                    } catch (error) {
-                        if (typeof showAlert === 'function') {
-                            const message = error instanceof Error ? error.message : getDocsPathUpdateFailedMessage();
-                            showAlert(message, 'error', 4500);
-                        }
-                        if (runtimeConfig.embeddingModel && embeddingModelSelect) {
-                            embeddingModelSelect.focus();
-                        } else if (docsPathInput) {
-                            docsPathInput.focus();
-                        }
-                        return;
-                    }
-                }
-
-                markResponseStale();
-                closeDocsBrowser(document);
-                closeSettingsModal();
-                refreshHistoryPanel();
-            });
+            saveBtn.addEventListener('click', applySettings);
         }
 
         if (refreshModelsBtn && refreshModelsBtn.dataset.boundSettings !== '1') {
@@ -2864,28 +2878,24 @@
         if (resetBtn && resetBtn.dataset.boundSettings !== '1') {
             resetBtn.dataset.boundSettings = '1';
             resetBtn.addEventListener('click', function () {
-                applySettingsToUi(buildResetSettings(document), document);
-                if (docsPathInput) {
-                    docsPathInput.value = docsPathInput.getAttribute('data-default-path') || docsPathInput.value;
-                }
-                closeDocsBrowser(document);
+                keepPromptDraft(document);
+                fillBrowserPreferences(SETTINGS_DEFAULTS, document);
+                displayPromptDraft(SETTINGS_DEFAULTS.answerLanguage, document);
             });
         }
 
         if (modal && modal.dataset.boundSettings !== '1') {
             modal.dataset.boundSettings = '1';
-            if (!window.__localRagSettingsEscapeBound) {
-                window.__localRagSettingsEscapeBound = true;
-                document.addEventListener('keydown', function (evt) {
-                    if (evt.key === 'Escape') {
-                        const currentModal = document.getElementById('settings-modal');
-                        if (currentModal && !currentModal.hidden) {
-                            closeDocsBrowser(document);
-                            closeSettingsModal();
-                        }
-                    }
-                });
-            }
+            modal.addEventListener('keydown', function (event) {
+                const browser = getDocsBrowserOverlay(document);
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    if (browser.hidden) closeSettingsModal();
+                    else closeDocsBrowser(document);
+                } else {
+                    keepFocusInside(event, browser.hidden ? modal : browser);
+                }
+            });
         }
 
         settingsTabs.forEach(function (button) {
@@ -2949,9 +2959,16 @@
                     deleteModelRequest(modelName, document);
                 }
                 if (action === 'set-default-model') {
-                    applyPreferredModelSetting(modelName, document);
-                    if (typeof showAlert === 'function') {
-                        showAlert(getModelText('models_default_badge', document, 'Default') + ': ' + modelName, 'info', 2500);
+                    const persisted = applyPreferredModelSetting(modelName, document);
+                    const current = document.querySelector('[data-model-action="set-default-model"][aria-pressed="true"]');
+                    current?.focus({ preventScroll: true });
+                    const error = document.getElementById('settings-error');
+                    if (!persisted) {
+                        error.textContent = error.dataset.storage;
+                        error.hidden = false;
+                    } else {
+                        if (error.textContent === error.dataset.storage) error.hidden = true;
+                        showAlert(getModelText('models_default_active', document) + ' · ' + modelName, 'info', 2500);
                     }
                 }
             });
@@ -2968,6 +2985,7 @@
         }
         if (slider && value) {
             value.textContent = slider.value;
+            document.getElementById('query-limit').textContent = slider.value;
         }
     }
 
@@ -2977,24 +2995,28 @@
         const hidden = root.querySelector('#model-hidden') || document.getElementById('model-hidden');
         if (modelEl && hidden) {
             hidden.value = modelEl.value || '';
+            document.getElementById('active-answer-info').hidden = !hidden.value;
+            document.getElementById('active-answer-model').textContent = hidden.value;
         }
     }
 
-    function syncRole(scope, settings) {
-        const root = scope instanceof HTMLElement ? scope : document;
-        const hidden = root.querySelector('#role-hidden') || document.getElementById('role-hidden');
-        const roleLabelHidden = getRoleLabelHidden(root);
-        const selected = root.querySelector('input[name="role-selector"]:checked')
-            || document.querySelector('input[name="role-selector"]:checked');
-        if (hidden && selected) {
-            const selectedRole = normalizeRoleId(selected.value);
-            hidden.value = selectedRole;
-            if (roleLabelHidden) {
-                const definition = getRoleDefinitionById(selectedRole, settings || getSettings(), root);
-                roleLabelHidden.value = definition ? definition.name || selectedRole : selectedRole;
-            }
+    function syncRole(root, settings, chooseModel = true) {
+        const selected = root.querySelector('input[name="role-selector"]:checked');
+        if (!selected) return;
+
+        const role = normalizeRoleId(selected.value);
+        const definition = getRoleDefinitionById(role, settings, root);
+        document.getElementById('role-hidden').value = role;
+        document.getElementById('role-label-hidden').value = definition ? definition.name : role;
+        document.getElementById('role-style-hidden').value = getEffectiveRoleStyleForRole(definition, settings);
+        document.getElementById('answer-language-hidden').value =
+            getEffectiveAnswerLanguageForRole(definition, settings, root);
+        document.getElementById('custom-role-prompt-hidden').value = definition && !definition.builtin
+            ? definition.prompt
+            : getRolePromptsForScope(settings, root)[normalizeRoleKey(role)] || '';
+        if (chooseModel) {
+            applyPreferredModel(settings, root, definition);
         }
-        syncCustomRolePrompt(root, settings || getSettings());
     }
 
     function updateRoleSelection(scope) {
@@ -3008,9 +3030,32 @@
             const radio = card.querySelector('input[name="role-selector"]');
             if (radio && radio.checked) {
                 card.classList.add('is-selected');
+                document.getElementById('role-name').textContent = card.querySelector('.role-name').textContent;
+                document.getElementById('role-avatar').src = card.querySelector('img').src;
             }
         });
     }
+
+    function dismissRolePicker(event) {
+        const picker = document.getElementById('role-strip-card');
+        if (!picker?.open) return;
+        if (!picker.contains(event.target)) {
+            picker.open = false;
+        } else if (event.key === 'Escape' ||
+                   (event.key === 'Enter' && event.target.name === 'role-selector') ||
+                   (event.type === 'click' && event.detail && event.target.closest('.role-card'))) {
+            // Let the label activate its radio before hiding the list. Arrow
+            // keys can continue moving between roles while the list is open.
+            setTimeout(() => {
+                picker.open = false;
+                picker.querySelector('summary').focus({ preventScroll: true });
+            }, 0);
+        }
+    }
+
+    document.addEventListener('focusin', dismissRolePicker);
+    document.addEventListener('click', dismissRolePicker);
+    document.addEventListener('keydown', dismissRolePicker);
 
     function updateAskState() {
         const askBtn = document.getElementById('ask-btn');
@@ -3021,11 +3066,19 @@
         const question = document.getElementById('question');
         const hasModel = !!(modelEl && modelEl.value && !modelEl.disabled);
         const hasQuestion = !!(question && question.value.trim().length > 0);
-        askBtn.disabled = askRequestPending || !(hasModel && hasQuestion);
+        const status = document.getElementById('status-card')?.dataset.statusCode;
+        const waitingForIndex = ['loading', 'indexing', 'no_documents', 'build_failed'].includes(status);
+        askBtn.disabled = !!pendingAsk || waitingForIndex || !(hasModel && hasQuestion);
+        const descriptions = [];
+        if (waitingForIndex) descriptions.push('status-card');
+        else if (!hasModel) descriptions.push('model-status');
+        if (document.getElementById('query-api-notice')) descriptions.push('query-api-notice');
+        if (descriptions.length) askBtn.setAttribute('aria-describedby', descriptions.join(' '));
+        else askBtn.removeAttribute('aria-describedby');
     }
 
-    function showAskProgress() {
-        askRequestPending = true;
+    function showAskProgress(xhr) {
+        pendingAsk = { xhr, changed: false };
         const progress = document.getElementById('ask-progress');
         if (progress) {
             progress.classList.add('is-active');
@@ -3034,7 +3087,7 @@
     }
 
     function hideAskProgress() {
-        askRequestPending = false;
+        pendingAsk = null;
         const progress = document.getElementById('ask-progress');
         if (progress) {
             progress.classList.remove('is-active');
@@ -3042,65 +3095,25 @@
         updateAskState();
     }
 
-    function resizeAnswerTextarea(answer) {
-        if (!(answer instanceof HTMLTextAreaElement)) {
-            return;
-        }
-        const minHeight = 220;
-        const maxHeight = 700;
-        answer.style.height = 'auto';
-        const nextHeight = Math.max(minHeight, Math.min(maxHeight, answer.scrollHeight || minHeight));
-        answer.style.height = String(nextHeight) + 'px';
-        answer.style.overflowY = (answer.scrollHeight || nextHeight) > maxHeight ? 'auto' : 'hidden';
-    }
-
-    function setResponsePlaceholder(message, options) {
-        const settings = options && typeof options === 'object' ? options : {};
-        const responsePanel = document.getElementById('ask-response');
-        if (responsePanel) {
-            responsePanel.classList.toggle('is-stale', !!settings.isStale);
-        }
-
-        const answer = document.getElementById('answer');
-        if (answer) {
-            answer.value = message;
-            resizeAnswerTextarea(answer);
-        }
-
-        const contextPanel = document.getElementById('context-panel');
-        const contextContent = document.getElementById('context-content');
-        if (contextPanel) {
-            contextPanel.open = false;
-        }
-        if (contextContent) {
-            contextContent.innerHTML = '<p class="muted">' + escapeHtml(message) + '</p>';
-        }
-
-        document.querySelectorAll('#ask-response .debug-card').forEach(function (node) {
-            node.remove();
-        });
-    }
-
-    function beginAskRequest() {
-        setResponsePlaceholder(getLoadingMessage(), { isStale: false });
+    function setResponseMessage(message, isError = false) {
+        const notice = document.createElement('p');
+        notice.className = isError ? 'query-error' : 'query-notice';
+        notice.setAttribute('role', isError ? 'alert' : 'status');
+        notice.textContent = message;
+        document.getElementById('ask-response').replaceChildren(notice);
     }
 
     function markResponseStale() {
-        if (askRequestPending) {
+        if (pendingAsk) {
+            pendingAsk.changed = true;
             return;
         }
-        const answer = document.getElementById('answer');
-        if (!answer) {
-            return;
+        const panel = document.getElementById('ask-response');
+        if (panel.querySelector('#answer')) {
+            setResponseMessage(getStaleMessage());
+        } else if (panel.querySelector('.query-error')) {
+            panel.replaceChildren();
         }
-        const currentValue = String(answer.value || '').trim();
-        if (!currentValue) {
-            return;
-        }
-        if (currentValue === getLoadingMessage() || currentValue === getStaleMessage()) {
-            return;
-        }
-        setResponsePlaceholder(getStaleMessage(), { isStale: true });
     }
 
     function applyDirection(scope) {
@@ -3117,7 +3130,7 @@
         const dir = container.getAttribute('data-dir') || document.body.getAttribute('data-dir') || 'ltr';
         const lang = container.getAttribute('data-lang') || document.body.getAttribute('data-current-lang') || 'en';
         document.documentElement.setAttribute('dir', dir);
-        document.documentElement.setAttribute('lang', lang);
+        document.documentElement.setAttribute('lang', container.lang || lang);
         document.body.setAttribute('data-current-lang', lang);
         document.body.setAttribute('data-dir', dir);
         if (dir === 'rtl') {
@@ -3130,31 +3143,27 @@
     function initUi(scope) {
         applyDirection(scope);
         refreshSettingsDefaultsFromDom();
+        // A language swap keeps the draft fields, but refreshes the limits,
+        // translated role descriptions and available model names.
+        document.getElementById('topk-slider').value = document.getElementById('topk-hidden').value;
         syncTopk(scope);
-        syncModel(scope);
         const settings = loadSettings();
         window.LocalRagSettings = settings;
-        applySettingsToUi(settings, scope);
+        applyQuestionSettings(settings, scope);
         bindSettingsModal(scope);
-        resizeAnswerTextarea(document.getElementById('answer'));
-        updateAskState();
-        hideAskProgress();
+        const help = document.getElementById('workspace-help');
+        help.addEventListener('keydown', event => keepFocusInside(event, help));
+        document.getElementById('help-open-btn').addEventListener('click', function () {
+            help.showModal();
+            help.scrollTop = 0;
+        });
         syncStatusPolling();
+        // Wait for the saved history limit before issuing the first request.
+        refreshHistoryPanel();
     }
 
     document.addEventListener('DOMContentLoaded', function () {
         initUi(document);
-        if (window.htmx) {
-            const statusCard = document.getElementById('status-card');
-            if (statusCard) {
-                window.htmx.trigger(statusCard, 'refreshStatus');
-            }
-            const modelEl = document.getElementById('model');
-            if (modelEl) {
-                window.htmx.trigger(modelEl, 'refreshModels');
-            }
-            refreshHistoryPanel();
-        }
     });
 
     document.addEventListener('input', function (evt) {
@@ -3170,6 +3179,7 @@
 
     document.addEventListener('change', function (evt) {
         if (evt.target && evt.target.id === 'model') {
+            needsModelChoice = !evt.target.value;
             syncModel(document);
             updateAskState();
             markResponseStale();
@@ -3183,47 +3193,87 @@
 
     if (window.htmx) {
         window.htmx.onLoad(function (elt) {
-            initUi(elt);
-            if (elt && elt.id === 'app') {
-                const statusCard = document.getElementById('status-card');
-                if (statusCard) {
-                    window.htmx.trigger(statusCard, 'refreshStatus');
-                }
-                const modelEl = document.getElementById('model');
-                if (modelEl) {
-                    window.htmx.trigger(modelEl, 'refreshModels');
-                }
-                refreshHistoryPanel();
-            }
-        });
-        document.body.addEventListener('htmx:afterSwap', function (evt) {
-            if (evt.detail && evt.detail.elt && evt.detail.elt.id === 'model') {
+            // Only a language switch replaces the whole app. A background
+            // update must not reapply saved settings to an open editor.
+            if (elt.id === 'app') {
+                initUi(elt);
+                document.getElementById('language-switch').focus({ preventScroll: true });
+            } else if (elt.id === 'model') {
+                const selected = document.getElementById('model-hidden').value;
+                showModelStatus(elt);
                 refreshCustomRoleDefaultModelSelect(document);
                 syncRole(document, getSettings());
+                if (elt.querySelector('option[disabled][value=""]')) {
+                    // An empty first inventory has no previous choice to replace.
+                    needsModelChoice = needsModelChoice || !!selected || !elt.disabled;
+                    elt.value = '';
+                } else if (needsModelChoice || selected) {
+                    elt.value = needsModelChoice ? '' : selected;
+                    if (!elt.value) {
+                        // Keep the prompt across further refreshes and language switches.
+                        needsModelChoice = true;
+                        const choice = new Option(readUiMessage('modelUnavailable', 'Select a model.'), '');
+                        choice.disabled = true;
+                        elt.prepend(choice);
+                        choice.selected = true;
+                    }
+                }
+                syncModel(document);
                 updateAskState();
-            }
-            if (evt.detail && evt.detail.elt && evt.detail.elt.id === 'status-card') {
+            } else if (elt.id === 'status-card') {
                 syncStatusPolling();
             }
         });
         document.body.addEventListener('htmx:beforeRequest', function (evt) {
             const source = evt && evt.detail ? evt.detail.elt : null;
+            if (source?.id === 'status-card') statusRead = evt.detail.xhr;
             if (source && source.id === 'ask-form') {
-                beginAskRequest();
-                showAskProgress();
+                document.getElementById('ask-response').replaceChildren();
+                showAskProgress(evt.detail.xhr);
+            }
+        });
+        document.body.addEventListener('htmx:beforeSwap', function (evt) {
+            const { target, xhr } = evt.detail;
+            if (target && target.id === 'ask-response' &&
+                (!pendingAsk || pendingAsk.xhr !== xhr || pendingAsk.changed)) {
+                // A reply belongs to the submitted question, never to a newer draft.
+                evt.detail.shouldSwap = false;
             }
         });
         document.body.addEventListener('htmx:afterRequest', function (evt) {
-            const source = evt && evt.detail ? evt.detail.elt : null;
-            if (source && source.id === 'ask-form') {
-                hideAskProgress();
+            if (evt.detail.elt.id === 'language-switch' && !evt.detail.successful) {
+                evt.detail.elt.value = document.getElementById('app').dataset.lang;
             }
+            // After a successful outerHTML swap HTMX dispatches afterRequest
+            // on the parent. The original XHR identifies both outcomes.
+            if (evt.detail.elt.id === 'reindex-btn' || (statusRead && statusRead === evt.detail.xhr)) {
+                finishIndexRequest(evt.detail);
+            }
+            const target = evt.detail.target;
+            if (target && target.id === 'model' && target.isConnected && !evt.detail.successful && target.disabled) {
+                target.removeAttribute('data-empty');
+                target.replaceChildren(new Option(getModelText('models_unavailable', document), ''));
+                showModelStatus(target);
+            }
+            if (!pendingAsk || pendingAsk.xhr !== evt.detail.xhr) {
+                return;
+            }
+            if (pendingAsk.changed) {
+                setResponseMessage(getStaleMessage());
+                if (evt.detail.successful) {
+                    refreshHistoryPanel();
+                }
+            } else if (!evt.detail.successful || evt.detail.xhr.status === 204) {
+                setResponseMessage(readUiMessage('requestFailed', 'The request failed. Try again later.'), true);
+            }
+            hideAskProgress();
         });
         document.body.addEventListener('htmx:afterSwap', function (evt) {
             const target = evt && evt.detail ? evt.detail.target : null;
+            if (target && target.id === 'history-card') {
+                document.getElementById('history-count').textContent = target.querySelectorAll('.history-item').length;
+            }
             if (target && target.id === 'ask-response') {
-                target.classList.remove('is-stale');
-                resizeAnswerTextarea(document.getElementById('answer'));
                 hideAskProgress();
                 refreshHistoryPanel();
             }

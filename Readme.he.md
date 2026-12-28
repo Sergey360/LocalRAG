@@ -23,7 +23,6 @@
     <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
     <img src="https://img.shields.io/badge/FAISS-vector%20search-7B61FF" alt="FAISS">
     <img src="https://img.shields.io/badge/docker-compose-2496ED" alt="Docker Compose">
-    <img src="https://img.shields.io/badge/CUDA-GPU-76B900?logo=nvidia&logoColor=white" alt="CUDA GPU">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
     <img src="https://img.shields.io/badge/UI-5%20languages-6A5ACD" alt="5 UI languages">
   </p>
@@ -44,7 +43,7 @@ LocalRAG היא אפליקציית Retrieval-Augmented Generation מקומית �
 
 הפרויקט נבנה במכוון סביב אילוצים מעשיים:
 
-- עיבוד המסמכים נשאר מקומי
+- כברירת מחדל המסמכים מעובדים מקומית
 - מענה רב-לשוני הוא דרישת ליבה
 - התשובות חייבות להיות מוסברות וקשורות למקור
 - האחזור חייב להתמודד עם PDF כבד ב-OCR ועם קורפוס מעורב
@@ -91,12 +90,12 @@ LocalRAG היא אפליקציית Retrieval-Augmented Generation מקומית �
 ```mermaid
 flowchart LR
     A["מסמכים\nPDF DOCX TXT Markdown HTML Code"] --> B["Loaders ו-splitters"]
-    B --> C["Embeddings\nmultilingual-e5-large"]
+    B --> C["Embeddings\nמקומית או דרך API"]
     C --> D["FAISS index"]
     Q["שאלת משתמש"] --> E["Hybrid retrieval ו-reranking"]
     D --> E
     E --> F["Role-aware prompt builder"]
-    F --> G["מודל Ollama מקומי"]
+    F --> G["Ollama או API לתשובות"]
     G --> H["תשובה"]
     E --> I["Source provenance\nקובץ עמוד שורות"]
     I --> H
@@ -129,7 +128,7 @@ flowchart LR
 
 הפרויקט הזה משקף את ה-trade-offs ההנדסיים שחשובים לי:
 
-- `Privacy-first local AI`: המסמכים נשארים על המכונה.
+- הקבצים ואינדקס FAISS נשארים אצלכם. חיבור מודל דרך API מעביר נתונים לשירות שבחרתם.
 - `Grounded answers`: provenance חשוב יותר מגנרציה מרשימה.
 - `Multilingual product thinking`: שפת ממשק ושפת תשובה הן concerns שונים.
 - `Pragmatic release discipline`: בדיקות, smoke, eval ו-quality gates כולם חשובים.
@@ -143,13 +142,13 @@ flowchart LR
 - תפקידי תשובה מובנים: אנליסט, מהנדס, ארכיונאי.
 - role prompts ניתנים לעריכה, role artwork ו-shared custom roles בצד השרת.
 - Ollama model manager מובנה בחלון ההגדרות.
-- צינור אחזור ברמת ריליס, מאומת באמצעות סט eval מורחב של 30 שאלות.
+- מערך של 30 שאלות להערכה נפרדת של Server ושל Web. שתי הבדיקות עדיין פתוחות.
 
 ## ברירת המחדל של סביבת ההרצה
 
 ברירות המחדל הנוכחיות המכוונות לריליס:
 
-- גרסת האפליקציה: `0.10.0`
+- גרסת האפליקציה: `0.11.0`
 - מודל ברירת מחדל לתשובות: `qwen3.5:9b`
 - מודל embeddings: `intfloat/multilingual-e5-large`
 - נתיב מסמכים ב-Windows host: `C:\Temp\PDF`
@@ -157,11 +156,26 @@ flowchart LR
 - כתובת האפליקציה: `http://localhost:7860`
 - תיעוד API: `http://localhost:7860/docs`
 
-המודלים המומלצים לתשובות מוצגים באפליקציה עם הנחיות חומרה: `qwen3.5:4b` (קל), `qwen3.5:9b` (ברירת מחדל מאוזנת), `gemma4:12b` (איכות), `granite4.2:8b` (RAG ניסיוני) ו-`qwen3.6:27b` (תחנת עבודה ניסיונית). מודלים ישנים יותר שכבר הותקנו ב-Ollama נשארים זמינים לבחירה.
+מודל ברירת המחדל לתשובות הוא `qwen3.5:9b`. להורדה קטנה יותר בחרו ב־`qwen3.5:4b`. בקטלוג תמצאו גם את `gemma4:12b`, את `granite4.2:8b` ושני דגמים לתחנות עבודה, [Qwen 3.8](https://ollama.com/library/qwen3.8/tags) (18–19 GB) ו־[Qwen 4](https://ollama.com/library/qwen4/tags) (37 GB). אפשר להמשיך לבחור במודלים שכבר הותקנו.
+
+כדי להפעיל את Web עם Qwen 4, הגדירו `LLM_MODEL=qwen4:35b-a3b` בקובץ `.env` לפני הפעלת Compose. אם הגדרתם גרסת Ollama, עדכנו אותה ל־`OLLAMA_TAG=0.40.26`. הממשק יוריד את המודל המקומי שבחרתם. אפשר גם להוריד את Qwen 4 מאוחר יותר במסך המודלים ולבחור בו כברירת מחדל. להוראות עבור Server ראו [מדריך למחשב](docs/server/linux-nas.ru.md#выбор-модели-ответов).
+
+בהתקנה חדשה של Web הגדירו את תיקיית המסמכים ב[קובץ לדוגמה של Qwen 4](.env.qwen4.example) ושמרו אותו בשם `.env`. בשדרוג שמרו על ההגדרות הקיימות.
 
 קטלוג ה-embeddings כולל את `intfloat/multilingual-e5-large` (ברירת מחדל יציבה), `BAAI/bge-m3`, `Alibaba-NLP/gte-multilingual-base`, `Qwen/Qwen3-Embedding-0.6B` ואת `google/embeddinggemma-300m` כאפשרות. שינוי המודל או גרסת המתאם בונה מחדש את אינדקס FAISS; EmbeddingGemma דורש גם אישור של רישיון Hugging Face.
 
 ## התחלה מהירה
+
+להקמת שרת משלכם, בחרו ב[מדריך ל־Docker Desktop במחשב עם כרטיס NVIDIA](docs/server/linux-nas.ru.md#пк-с-nvidia-и-docker-desktop) או ב[מדריך ההתחלה המהירה ל־Linux ול־NAS](docs/server/linux-nas.ru.md#первый-запуск-на-cpu). שני המדריכים ברוסית. במחשב האישי אפשר להשתמש במודלים של Ollama ובמטמון של E5 שכבר נמצאים במחשב.
+
+אם [LocalRAG Server](docs/server/linux-nas.ru.md) כבר פועל, הריצו את הפקודות הבאות מתיקיית השורש של הפרויקט בסביבת Python חדשה מגרסה 3.10 ומעלה. החליפו את כתובת השרת ואת הנתיב לקובץ מפתח השאילתות בפרטים שלכם. בדקו עם מנהל השרת אילו שירותים מעבדים את המסמכים והשאלות. הוראות להפעלת יישום הווב המקומי מופיעות בהמשך.
+
+```sh
+python -m pip install .
+localrag ask "עד מתי צריך להגיש את הדוח?" --language he --server https://rag.example.org --key-file ~/secrets/query.key
+```
+
+לשימוש חוזר שמרו את כתובת השרת ואת הנתיב לקובץ המפתח באמצעות הפקודה `localrag init --server https://rag.example.org --key-file ~/secrets/query.key`.
 
 ### זרימת עבודה רגילה ב-Windows
 
@@ -175,20 +189,28 @@ flowchart LR
 
 3. בדוק את `.env.example`; צור `.env` רק אם צריך overrides.
 4. שים את המסמכים ב-`C:\Temp\PDF`.
-5. הפעל את ה-stack:
+5. הפעילו את LocalRAG Web. כברירת מחדל, החיפוש ויצירת התשובות מתבצעים במעבד הראשי (CPU). דרישות הזיכרון ומהירות העבודה תלויות במודלים שבחרתם.
 
    ```sh
    docker compose up -d --build
    ```
 
-6. או השתמש בסקריפטי ההפעלה שהם release-first כברירת מחדל:
+   אם ל־Docker יש גישה לכרטיס מסך של NVIDIA, אפשר להאיץ את החיפוש ואת יצירת התשובות באמצעות הפקודה הבאה במקום הקודמת. השתמשו בה גם בעת שדרוג כדי לשמור על ההאצה.
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.web.gpu.yml up -d --build
+   ```
+
+   כדי לחזור לעבודה עם המעבד הראשי, הריצו את הפקודה הראשונה באותה תיקיית פרויקט. שמרו על אמצעי האחסון של Docker כדי להשתמש שוב במודלים שכבר הורדתם.
+
+6. להפעלה עם המעבד הראשי אפשר גם להשתמש בסקריפטים הבאים.
 
    ```powershell
    .\start_localrag.bat
    ```
 
    ```bash
-   ./start_localrag.sh
+   bash start_localrag.sh
    ```
 
    מצב פיתוח מופעל במפורש:
@@ -198,10 +220,12 @@ flowchart LR
    ```
 
    ```bash
-   ./start_localrag.sh dev
+   bash start_localrag.sh dev
    ```
 
 7. פתח את הממשק ב-`http://localhost:7860`.
+
+ממשק Web פועל ללא סיסמה. Compose קושר את היציאות של Web ושל Ollama לכתובת `127.0.0.1` במחשב הזה. לגישה למסמכים ממחשבים אחרים, השתמשו [בשרת עם מפתחות גישה](docs/server/linux-nas.ru.md#удалённый-доступ-обновление-и-резервная-копия).
 
 ### Linux או נתיב מותאם אישית
 
@@ -218,8 +242,8 @@ flowchart LR
 
 | משתנה | תפקיד | ברירת מחדל |
 | --- | --- | --- |
-| `APP_VERSION` | גרסת האפליקציה ב-UI וב-API | `0.10.0` |
-| `LLM_MODEL` | מודל Ollama ברירת מחדל לתשובות | `qwen3.5:9b` |
+| `APP_VERSION` | גרסת האפליקציה ב-UI וב-API | `0.11.0` |
+| `LLM_MODEL` | מודל ברירת המחדל לתשובות | `qwen3.5:9b` |
 | `EMBED_MODEL` | מודל embeddings | `intfloat/multilingual-e5-large` |
 | `HOST_FS_ROOT` | שורש host שממופה לקונטיינר | `C:/` |
 | `HOST_FS_MOUNT` | נקודת mount בתוך הקונטיינר | `/hostfs/c` |
@@ -227,35 +251,44 @@ flowchart LR
 | `HOST_DOCS_PATH` | נתיב המסמכים שמוצג ב-UI | `C:\Temp\PDF` |
 | `OLLAMA_BASE_URL` | כתובת Ollama שבה האפליקציה משתמשת | `http://ollama:11434` |
 
+## חיפוש בקובצי PDF סרוקים
+
+בשימוש ב־Docker יש להגדיר `LOCALRAG_PDF_OCR=1` בקובץ `.env` עבור Web או בקובץ `.env.server` עבור Server ולהריץ שוב את פקודת Compose הרגילה עם `--build`. זיהוי הטקסט ברוסית ובאנגלית מתבצע במחשב המקומי. התוצאות מפנות לעמוד המקורי בקובץ. שינוי ההגדרה גורם לבנייה מחדש של האינדקס. אם הוגדר שירות API לחישוב וקטורים, גם הטקסט שזוהה נשלח אליו בזמן בניית האינדקס.
+
+## חיבור מודלים דרך API
+
+ב־Web וב־Server אפשר לבחור בנפרד שירות לתשובות ושירות לחיפוש עם API תואם OpenAI. כברירת מחדל שני המודלים פועלים מקומית.
+
+- לתשובות הגדירו את `LLM_MODEL` ואת `LOCALRAG_ANSWER_API_BASE_URL` ובמידת הצורך גם את `LOCALRAG_ANSWER_API_KEY`. השירות יקבל את השאלה, ההנחיות, הקטעים שנמצאו ושמות המקורות.
+- לחיפוש הגדירו את `EMBED_MODEL` ואת `LOCALRAG_EMBEDDING_API_BASE_URL` ובמידת הצורך גם את `LOCALRAG_EMBEDDING_API_KEY`. השירות יקבל טקסט ושמות קבצים בזמן יצירת האינדקס, שיכולה להתחיל כבר בהפעלה, ובהמשך את שאילתות החיפוש. שינוי המודל או כתובת השירות לחיפוש מחייב בנייה מחדש של האינדקס.
+
+לפני ההפעלה בדקו את תיקיית המסמכים. הגדירו לכל שירות את שם המודל המדויק ואת כתובת הבסיס, למשל `https://models.example.org/v1`, בקובץ `.env` עבור Web או `.env.server` עבור Server. שמרו על סודיות המפתחות. [דרישות ה־API](docs/server/api-v1-contract.md#optional-model-apis).
+
+בחיבור חדש ל־API, ‏Web משתמש בתיקייה שב־`HOST_DOCS_PATH`. בדקו אותה לפני ההפעלה מחדש.
+
 ## איכות, בדיקות ושער Release
 
-הרץ את חבילת הבדיקות הרגילה:
+הריצו את הבדיקות המקומיות מתיקיית השורש של הפרויקט.
 
 ```sh
 pytest -q
 ```
 
-הרץ release smoke מול מופע פעיל:
+בדקו את קובצי ההערכה באופן מקומי. הפקודה אינה טוענת מודל ואינה שולחת שאלות.
 
 ```sh
-python scripts/release_check.py --base-url http://localhost:7860 --expected-model qwen3.5:9b
+python scripts/benchmark_contract.py --seed eval/benchmarks/rag_eval_extended.v3.json --manifest eval/benchmarks/rag_eval_extended.v3.manifest.json --preflight
 ```
 
-הרץ eval מורחב של RAG:
+בגרסה 3.0.0 שאלה 30 עוסקת במספר המהדורה של ספר לימוד הקריאה שיצא ב־1987. עם הקבצים המצורפים צפוי קוד יציאה 1. השאלות עדיין ממתינות לבדיקה עצמאית וחבילת המקורות הפרטית אינה כלולה בהפצה הציבורית. קוד 2 מציין שגיאה בקלט.
 
-```sh
-python scripts/model_eval.py --base-url http://localhost:7860 --seed-file eval/rag_eval_extended.json --models qwen3.5:9b --output temp/extended_eval.json
-```
+בצעו בנפרד את בדיקות [Server v2](docs/server/server-v1-evaluation.md) ו־[Web v2](docs/server/web-v2-evaluation.md) עבור אותה גרסה מועמדת. בכל ממשק יש לאסוף את כל 30 התשובות ולבדוק כל טענה באופן עצמאי. ב־Web צריך גם לקשר כל תשובה לתוצאות האחזור המקורי. משימת ה־CI האופציונלית בודקת דוח Web קיים.
 
-בדוק את שער האיכות:
-
-```sh
-python scripts/assert_eval_gate.py --report temp/extended_eval.json --model qwen3.5:9b --min-strict 1.0 --min-loose 1.0 --min-hit-ratio 1.0
-```
-
-צינור הפיתוח כולל גם שלב live quality-gate עבור סביבת release candidate פעילה.
+[בדיקת העשן של Web](RELEASE.md#release-smoke-checklist) שולחת שאלה אחת למופע פעיל. הריצו אותה רק בסביבת בדיקה מאושרת עם המודל ותיקיית המסמכים הצפויים.
 
 ## נקודות קצה של API
+
+נקודות הקצה הבאות שייכות ליישום הווב המקומי. לחיבור לשרת השתמשו ב־[API v1](docs/server/api-v1-contract.md).
 
 - `GET /` — ממשק ווב
 - `POST /api/ask` — שליחת שאלה

@@ -1,0 +1,39 @@
+<dialog id="workspace-help" class="help-dialog" aria-labelledby="help-title">
+    <form method="dialog" class="settings-header">
+        <h2 id="help-title">{{ t('workspace_help') }}</h2>
+        <button type="submit" class="settings-close-btn" aria-label="{{ t('workspace_close') }}" autofocus>
+            <span aria-hidden="true">&times;</span>
+        </button>
+    </form>
+    <div class="help-body">
+        <h3>{{ t('workflow_heading') }}</h3>
+        <p>{{ t('model_api_help' if answer_host else 'workspace_help_intro') }}</p>
+        {{ api_notice(answer_host, search_host) }}
+        <ol>
+            <li>{{ t('workspace_help_index') }}</li>
+            <li>{{ t('workspace_help_check') }}</li>
+        </ol>
+        <figure class="walkthrough-poster">
+            <picture>
+                <source srcset="{{ static_url('media/video/localrag-product-walkthrough-v2-75s-poster-1600x900.webp') }}" type="image/webp">
+                <img src="{{ static_url('media/video/localrag-product-walkthrough-v2-75s-poster-1600x900.png') }}"
+                     alt="{{ t('walkthrough_poster_alt') }}"
+                     width="1600"
+                     height="900"
+                     loading="lazy"
+                     decoding="async">
+            </picture>
+            <figcaption>
+                <a href="{{ static_url('media/video/localrag-product-walkthrough-v2-75s-transcript.ru.md') }}"
+                   target="_blank" rel="noopener noreferrer">{{ t('walkthrough_transcript_link') }}</a>
+            </figcaption>
+        </figure>
+        <details>
+            <summary>{{ t('nav_features') }}</summary>
+            {% if not answer_host %}<p>{{ t('home_hero_subhead') }}</p>{% endif %}
+            <p>{{ t('privacy_body') }}</p>
+            <p>{{ t('source_trust_body') }}</p>
+        </details>
+        <a href="/docs">{{ t('footer_api_docs') }}</a>
+    </div>
+</dialog>

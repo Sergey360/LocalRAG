@@ -1,6 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from main import app
+from main import app, translate
 
 client = TestClient(app)
 
@@ -19,9 +19,11 @@ def test_ask_invalid_topk():
     assert "Invalid top_k value" in resp.text
 
 
-def test_ask_invalid_model():
+def test_ask_unavailable_model_catalogue(monkeypatch):
+    monkeypatch.setattr("main.get_ollama_models", lambda: [])
     resp = client.post(
         "/api/ask", data={"question": "Test?", "model": "notamodel", "topk": 8}
     )
     assert resp.status_code == 200
-    assert "Models unavailable" in resp.text
+    assert translate("models_unavailable", "en") in resp.text
+    assert 'class="error"' in resp.text

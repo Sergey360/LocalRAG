@@ -1,37 +1,36 @@
+{% from "model_apis.html" import api_notice, api_guide with context %}
+{% set apis = app_meta.model_apis | default({}, true) %}
+{% set answer_host = apis.get('answer') %}
+{% set search_host = apis.get('embedding') %}
 <div id="app"
+     lang="{{ html_lang }}"
      class="app-shell{% if lang == 'he' %} rtl{% endif %}"
      data-lang="{{ lang }}"
      data-dir="{{ 'rtl' if lang == 'he' else 'ltr' }}"
      data-loading-message="{{ t('loading_generic') }}"
      data-response-stale-message="{{ t('response_stale') }}"
-     data-docs-path-updated-message="{{ t('docs_path_updated') }}"
-     data-docs-path-update-failed-message="{{ t('docs_path_update_failed') }}"
+     data-request-failed="{{ t('server_request_failed') }}"
+     data-model-unavailable="{{ t('server_no_model') }}"
      data-docs-browser-loading-message="{{ t('docs_browser_loading') }}"
      data-docs-browser-empty-message="{{ t('docs_browser_empty') }}"
-     data-docs-browser-error-message="{{ t('docs_browser_error') }}"
-     data-docs-invalid-path-message="{{ t('docs_path_update_failed') }}">
-    <div id="alert-block" aria-live="polite"></div>
-    <div id="global-loader" class="loader-bar" hidden aria-hidden="true">
-        <span class="loader-bar-line" aria-hidden="true"></span>
-    </div>
+     data-docs-browser-error-message="{{ t('docs_browser_error') }}">
     <header class="app-header">
         <div class="app-brand">
-            <img src="{{ static_url('logo.png') }}" alt="LocalRAG" class="app-logo">
-            <div class="app-brand-text">
-                <div class="app-title">{{ t('app_title') }}</div>
-                <div class="app-subtitle">{{ t('app_subtitle') }}</div>
-            </div>
+            <img src="{{ static_url('logo.png') }}" class="app-logo" alt="" width="50" height="50">
+            <strong class="app-title" dir="ltr">{{ t('app_title') }}</strong>
         </div>
-        <nav class="app-nav" aria-label="{{ t('primary_navigation') }}">
-            <a href="#why">{{ t('nav_why') }}</a>
-            <a href="#features">{{ t('nav_features') }}</a>
-            <a href="#workflow">{{ t('nav_how_it_works') }}</a>
-            <a href="#start">{{ t('nav_start') }}</a>
-            <a href="#quality">{{ t('nav_quality') }}</a>
-        </nav>
         <div class="header-actions">
+            {% include "language_switch.html" %}
+            <button type="button" class="header-action" id="help-open-btn" aria-controls="workspace-help"
+                    aria-label="{{ t('workspace_help') }}" title="{{ t('workspace_help') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 4.1 1.94C12.8 12.1 12 12.3 12 14m0 2.5v.1"/>
+                </svg>
+                <span class="header-label">{{ t('workspace_help') }}</span>
+            </button>
             <button id="settings-open-btn"
-                    class="settings-gear-btn"
+                    class="header-action"
                     type="button"
                     aria-label="{{ t('open_settings') }}"
                     title="{{ t('open_settings') }}"
@@ -42,242 +41,50 @@
                         <circle cx="12" cy="12" r="3"></circle>
                     </svg>
                 </span>
+                <span class="header-label">{{ t('settings_short') }}</span>
             </button>
-            <nav class="lang-switch" id="language-switch" aria-label="{{ t('language_selector') }}">
-                <button class="lang-btn{% if lang == 'en' %} is-active{% endif %}"
-                        aria-pressed="{{ 'true' if lang == 'en' else 'false' }}"
-                        hx-post="/api/lang_switch"
-                        hx-vals='{"lang":"en"}'
-                        hx-target="#app"
-                        hx-swap="outerHTML">
-                    <img src="{{ static_url('flags/gb.svg') }}" alt="EN">
-                    <span>{{ t('language_en') }}</span>
-                </button>
-                <button class="lang-btn{% if lang == 'ru' %} is-active{% endif %}"
-                        aria-pressed="{{ 'true' if lang == 'ru' else 'false' }}"
-                        hx-post="/api/lang_switch"
-                        hx-vals='{"lang":"ru"}'
-                        hx-target="#app"
-                        hx-swap="outerHTML">
-                    <img src="{{ static_url('flags/ru.svg') }}" alt="RU">
-                    <span>{{ t('language_ru') }}</span>
-                </button>
-                <button class="lang-btn{% if lang == 'nl' %} is-active{% endif %}"
-                        aria-pressed="{{ 'true' if lang == 'nl' else 'false' }}"
-                        hx-post="/api/lang_switch"
-                        hx-vals='{"lang":"nl"}'
-                        hx-target="#app"
-                        hx-swap="outerHTML">
-                    <img src="{{ static_url('flags/nl.svg') }}" alt="NL">
-                    <span>{{ t('language_nl') }}</span>
-                </button>
-                <button class="lang-btn{% if lang == 'zh' %} is-active{% endif %}"
-                        aria-pressed="{{ 'true' if lang == 'zh' else 'false' }}"
-                        hx-post="/api/lang_switch"
-                        hx-vals='{"lang":"zh"}'
-                        hx-target="#app"
-                        hx-swap="outerHTML">
-                    <img src="{{ static_url('flags/cn.svg') }}" alt="ZH">
-                    <span>{{ t('language_zh') }}</span>
-                </button>
-                <button class="lang-btn{% if lang == 'he' %} is-active{% endif %}"
-                        aria-pressed="{{ 'true' if lang == 'he' else 'false' }}"
-                        hx-post="/api/lang_switch"
-                        hx-vals='{"lang":"he"}'
-                        hx-target="#app"
-                        hx-swap="outerHTML">
-                    <img src="{{ static_url('flags/il.svg') }}" alt="HE">
-                    <span>{{ t('language_he') }}</span>
-                </button>
-            </nav>
         </div>
     </header>
     <main class="app-main">
-        <section class="card hero product-hero" id="home">
-            <div class="hero-layout">
-                <div class="hero-main-copy">
-                    <p class="hero-kicker">{{ t('home_hero_kicker') }}</p>
-                    <h1>{{ t('home_hero_title') }}</h1>
-                    <p class="hero-copy">{{ t('home_hero_subhead') }}</p>
-                    <div class="hero-actions">
-                        <a class="button-link primary" href="#start">{{ t('cta_run_locally') }}</a>
-                        <a class="button-link outline" href="#product-interface">{{ t('cta_view_interface') }}</a>
+        <div id="start">
+            <section id="documents-panel" class="documents-panel" aria-label="{{ t('settings_docs_path') }}"
+                     data-indexing="{{ t('status_indexing') }}">
+                <div class="documents-row">
+                    <div class="documents-state" aria-live="polite">
+                        <div class="status-card" id="status-card" data-status-code="{{ index_status_code|default('loading') }}"
+                             hx-get="/api/status" hx-trigger="load once, refreshStatus"
+                             hx-target="this" hx-swap="outerHTML" hx-sync="#documents-panel:drop">
+                            <div class="status-meta">
+                                <strong class="index-state">{{ t('status_loading') }}</strong>
+                                <code class="docs-path" dir="ltr">{{ app_meta.docs_path }}</code>
+                            </div>
+                        </div>
                     </div>
-                    <p class="hero-microcopy">{{ t('home_hero_microcopy') }}</p>
-                </div>
-                <div class="hero-media-column">
-                    <picture class="hero-visual">
-                        <source srcset="{{ static_url('media/image/localrag-hero-product-2026-06-06-1600x900.webp') }}" type="image/webp">
-                        <img src="{{ static_url('media/image/localrag-hero-product-2026-06-06-1600x900.png') }}"
-                             alt="{{ t('hero_visual_alt') }}"
-                             width="1600"
-                             height="900"
-                             fetchpriority="high"
-                             decoding="async">
-                    </picture>
-                    <ul class="proof-strip" aria-label="{{ t('product_proof_label') }}">
-                        <li><a href="#start">{{ t('proof_local_files') }}</a></li>
-                        <li><a href="#context-panel">{{ t('proof_source_context') }}</a></li>
-                        <li><a href="#language-switch">{{ t('proof_languages') }}</a></li>
-                        <li><a href="#settings-card">{{ t('proof_stack') }}</a></li>
-                        <li><a href="#settings-card">{{ t('proof_visible_settings') }}</a></li>
-                        <li><a href="#quality">{{ t('proof_quality_checks') }}</a></li>
-                    </ul>
-                </div>
-            </div>
-        </section>
-
-        <section class="content-band" id="why" aria-labelledby="why-heading">
-            <div class="content-copy">
-                <p class="section-kicker">{{ t('problem_kicker') }}</p>
-                <h2 id="why-heading">{{ t('problem_heading') }}</h2>
-                <p>{{ t('problem_body') }}</p>
-            </div>
-        </section>
-
-        <section class="content-band" id="features" aria-labelledby="features-heading">
-            <div class="content-copy">
-                <h2 id="features-heading">{{ t('product_promise_heading') }}</h2>
-            </div>
-            <div class="feature-grid">
-                <a class="feature-card" href="#start">
-                    <strong>{{ t('promise_index_title') }}</strong>
-                    <span>{{ t('promise_index_body') }}</span>
-                </a>
-                <a class="feature-card" href="#ask-form">
-                    <strong>{{ t('promise_context_title') }}</strong>
-                    <span>{{ t('promise_context_body') }}</span>
-                </a>
-                <a class="feature-card" href="#context-panel">
-                    <strong>{{ t('promise_sources_title') }}</strong>
-                    <span>{{ t('promise_sources_body') }}</span>
-                </a>
-                <a class="feature-card" href="#settings-card">
-                    <strong>{{ t('promise_settings_title') }}</strong>
-                    <span>{{ t('promise_settings_body') }}</span>
-                </a>
-            </div>
-        </section>
-
-        <section class="content-band trust-band" aria-label="{{ t('trust_blocks_label') }}">
-            <article class="trust-block">
-                <h2>{{ t('privacy_heading') }}</h2>
-                <p>{{ t('privacy_body') }}</p>
-            </article>
-            <article class="trust-block">
-                <h2>{{ t('source_trust_heading') }}</h2>
-                <p>{{ t('source_trust_body') }}</p>
-            </article>
-        </section>
-
-        <section class="grid two" id="start">
-        <section class="card status-card"
-                 id="status-card"
-                 data-status-code="{{ index_status_code|default('loading') }}"
-                 hx-get="/api/status"
-                 hx-trigger="load once, refreshStatus"
-                 hx-target="this"
-                 hx-swap="outerHTML">
-                <div class="status-meta">
-                    <span class="muted">{{ t('docs_folder') }}</span>
-                    <code class="docs-path">...</code>
-                </div>
-                <div class="status-body">
-                    <button id="reindex-btn"
-                            class="status-button"
-                            disabled
-                            hx-post="/api/reindex"
-                            hx-swap="none"
-                            hx-on::after-request="showAlert('{{ t('reindex_started') }}','info',4000); if (document.getElementById('model')) { htmx.trigger('#model','refreshModels'); } if (window.startStatusPolling) { window.startStatusPolling(); } htmx.trigger('#status-card','refreshStatus');">
-                        {{ t('status_loading') }}
+                    <div class="document-actions">
+                    <button id="status-retry" type="button" class="outline" title="{{ t('refresh_status') }}"
+                            aria-label="{{ t('refresh_status') }}" aria-controls="status-card">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                             stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true">
+                            <path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 14.5 2M19 16a8 8 0 0 1-14.5-2"/>
+                        </svg>
                     </button>
-                </div>
-            </section>
-
-            <section class="card controls-card" id="settings-card" tabindex="-1">
-                <div class="field">
-                    <label for="model">{{ t('model_label') }}</label>
-                    <select id="model"
-                            name="model"
-                            disabled
-                            hx-get="/api/models"
-                            hx-trigger="load once"
-                            hx-target="#model"
-                            hx-swap="outerHTML">
-                        <option value="">{{ t('model_loading') }}</option>
-                    </select>
-                </div>
-                <div class="field">
-                    <label for="topk-slider">{{ t('top_k_label') }}</label>
-                    <div class="slider-row">
-                        <input type="range" id="topk-slider" min="1" max="50" value="8">
-                        <span id="topk-value">8</span>
+                    <button id="folder-settings" type="button" class="outline" aria-controls="settings-modal">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                             stroke-linejoin="round" width="18" height="18" aria-hidden="true">
+                            <path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18"/>
+                        </svg>
+                        {{ t('change_folder') }}
+                    </button>
                     </div>
                 </div>
+                <div id="index-error" hidden>
+                    <span role="alert" data-status="{{ t('index_unavailable') }}" data-start="{{ t('index_start_failed') }}"></span>
+                </div>
             </section>
-        </section>
 
-        <section class="content-band workflow-band" id="workflow" aria-labelledby="workflow-heading">
-            <div class="content-copy">
-                <h2 id="workflow-heading">{{ t('workflow_heading') }}</h2>
-            </div>
-            <ol class="workflow-list">
-                <li><a href="#start"><strong>{{ t('workflow_step_add_title') }}</strong><span>{{ t('workflow_step_add_body') }}</span></a></li>
-                <li><a href="#status-card"><strong>{{ t('workflow_step_reindex_title') }}</strong><span>{{ t('workflow_step_reindex_body') }}</span></a></li>
-                <li><a href="#ask-form"><strong>{{ t('workflow_step_ask_title') }}</strong><span>{{ t('workflow_step_ask_body') }}</span></a></li>
-                <li><a href="#context-panel"><strong>{{ t('workflow_step_sources_title') }}</strong><span>{{ t('workflow_step_sources_body') }}</span></a></li>
-                <li><a href="#settings-card"><strong>{{ t('workflow_step_quality_title') }}</strong><span>{{ t('workflow_step_quality_body') }}</span></a></li>
-            </ol>
-        </section>
-
-        <section class="content-band walkthrough-band" id="walkthrough" aria-labelledby="walkthrough-heading">
-            <div class="content-copy">
-                <p class="section-kicker">{{ t('walkthrough_kicker') }}</p>
-                <h2 id="walkthrough-heading">{{ t('walkthrough_heading') }}</h2>
-                <p>{{ t('walkthrough_body') }}</p>
-            </div>
-            <figure class="walkthrough-poster">
-                <picture>
-                    <source srcset="{{ static_url('media/video/localrag-product-walkthrough-v2-75s-poster-1600x900.webp') }}" type="image/webp">
-                    <img src="{{ static_url('media/video/localrag-product-walkthrough-v2-75s-poster-1600x900.png') }}"
-                         alt="{{ t('walkthrough_poster_alt') }}"
-                         width="1600"
-                         height="900"
-                         loading="lazy"
-                         decoding="async">
-                </picture>
-                <figcaption>
-                    <span>{{ t('walkthrough_caption') }}</span>
-                    <a href="{{ static_url('media/video/localrag-product-walkthrough-v2-75s-transcript.ru.md') }}" target="_blank" rel="noopener noreferrer">{{ t('walkthrough_transcript_link') }}</a>
-                </figcaption>
-            </figure>
-        </section>
-
-        <section class="card role-row-card" id="role-strip-card">
-            <div class="role-row-head">
-                <div class="card-title">{{ t('role_label') }}</div>
-            </div>
-            <div class="role-grid role-strip" id="role-selector">
-                {% for role in default_role_definitions %}
-                <label class="role-card{% if loop.first %} is-selected{% endif %}" for="role-{{ role.id }}">
-                    <input type="radio"
-                           id="role-{{ role.id }}"
-                           name="role-selector"
-                           value="{{ role.id }}"
-                           {% if loop.first %}checked{% endif %}>
-                    <img src="{{ role.image_src }}"
-                         data-role-image="{{ role.id }}"
-                         alt="{{ role.label }}">
-                    <span class="role-copy">
-                        <span class="role-name">{{ role.label }}</span>
-                        <span class="role-note">{{ role.description }}</span>
-                    </span>
-                </label>
-                {% endfor %}
-            </div>
-        </section>
-
-        <section class="card ask-card" id="product-interface">
+        </div>
+        <section class="card ask-card" id="product-interface" aria-labelledby="query-title">
+            <h1 id="query-title" class="query-title">{{ t('server_title') }}</h1>
             <script id="role-prompt-defaults" type="application/json">{{ role_prompt_defaults_by_lang | tojson }}</script>
             <script id="language-labels" type="application/json">{{ language_labels | tojson }}</script>
             <script id="role-image-catalog" type="application/json">{{ role_image_catalog | tojson }}</script>
@@ -289,10 +96,11 @@
                   hx-post="/api/ask"
                   hx-target="#ask-response"
                   hx-swap="innerHTML"
-                  hx-sync="this:replace">
-                <input type="hidden" name="topk" id="topk-hidden" value="8">
-                <input type="hidden" name="model" id="model-hidden" value="">
-                <input type="hidden" name="role" id="role-hidden" value="analyst">
+                  hx-sync="#app:drop" hx-disabled-elt="#language-switch">
+                <input type="hidden" name="topk" id="topk-hidden" value="{{ top_k }}" hx-preserve>
+                <input type="hidden" name="model" id="model-hidden" value="" hx-preserve>
+                <input type="hidden" name="require_selected_model" value="1">
+                <input type="hidden" name="role" id="role-hidden" value="analyst" hx-preserve>
                 <input type="hidden" name="role_label" id="role-label-hidden" value="{{ default_role_definitions[0]['label'] if default_role_definitions else t('role_analyst') }}">
                 <input type="hidden" name="role_style" id="role-style-hidden" value="{{ default_role_style }}">
                 <input type="hidden" name="answer_language" id="answer-language-hidden" value="{{ lang }}">
@@ -301,69 +109,85 @@
                 <input type="hidden" id="history-limit-hidden" value="{{ default_history_limit }}">
                 <div class="field question-field">
                     <label for="question">{{ t('question_label') }}</label>
-                    <div class="question-input-shell">
-                        <textarea id="question" name="question" rows="4"></textarea>
-                        <div class="ask-progress" id="ask-progress">
-                            <div class="linear-progress">
-                                <span class="bar bar1"></span>
-                                <span class="bar bar2"></span>
-                            </div>
-                            <span class="ask-progress-text">{{ t('loading_generic') }}</span>
+                    <textarea id="question" name="question" rows="3" dir="auto" required
+                              placeholder="{{ t('server_example') }}" hx-preserve></textarea>
+                </div>
+            </form>
+            <div class="query-grid">
+                <div class="field">
+                    <span class="field-label" id="role-label">{{ t('role_label') }}</span>
+                    <details class="role-picker" id="role-strip-card">
+                        <summary aria-labelledby="role-label role-name">
+                            <img id="role-avatar" alt="" width="32" height="32">
+                            <span id="role-name" dir="auto"></span>
+                        </summary>
+                        <div id="role-selector" role="radiogroup" aria-labelledby="role-label"></div>
+                    </details>
+                </div>
+                <div class="field controls-card" id="settings-card">
+                    <label for="model">{{ t('answer_model') }}</label>
+                    <select id="model"
+                            name="model"
+                            disabled
+                            hx-get="/api/models"
+                            hx-trigger="load once, refreshModels"
+                            hx-target="#model"
+                            hx-swap="outerHTML">
+                        <option value="">{{ t('model_loading') }}</option>
+                    </select>
+                    <div class="model-retry" id="model-retry" hidden>
+                        <span id="model-status" role="status"></span>
+                        <div class="model-actions">
+                            <button class="outline" type="button" id="model-manager-open" hidden
+                                    aria-controls="settings-modal">{{ t('settings_tab_models') }}</button>
+                            <button class="outline" type="button" aria-describedby="model-status"
+                                    hx-get="/api/models" hx-target="#model" hx-swap="outerHTML"
+                                    hx-disabled-elt="this">{{ t('models_refresh') }}</button>
                         </div>
                     </div>
                 </div>
-                <button type="submit" id="ask-btn" class="primary ask-submit" disabled>{{ t('ask_button') }}</button>
-            </form>
-            <div id="ask-response" class="response-panel">
+            </div>
+            <details id="query-options">
+                <summary>{{ t('server_options') }} <span class="limit-hint">{{ t('fragment_limit') }} <bdi id="query-limit">{{ top_k }}</bdi></span></summary>
                 <div class="field">
-                    <label for="answer">{{ t('answer_label') }}</label>
-                    <textarea id="answer" rows="6" readonly></textarea>
-                </div>
-                <details id="context-panel" class="context-card">
-                    <summary>{{ t('context_accordion') }}</summary>
-                    <div id="context-content" class="context-body">
-                        <p class="muted">{{ t('context_placeholder') }}</p>
+                    <label for="topk-slider">{{ t('server_fragments') }}</label>
+                    <div class="slider-row">
+                        <input type="range" id="topk-slider" min="1" max="{{ max_top_k }}" value="{{ top_k }}">
+                        <span id="topk-value">{{ top_k }}</span>
                     </div>
-                </details>
+                </div>
+            </details>
+            {{ api_notice(answer_host, search_host, 'query-api-notice') }}
+            <div class="actions">
+                <div class="ask-progress" id="ask-progress">
+                    <span role="status" class="ask-progress-text">{{ t('loading_generic') }}<bdi dir="ltr" class="ask-time" aria-hidden="true"></bdi></span>
+                </div>
+                <button type="submit" form="ask-form" id="ask-btn" class="primary" disabled
+                        {% if answer_host or search_host %}aria-describedby="query-api-notice"{% endif %}>{{ t('ask_button') }}</button>
             </div>
         </section>
+        {% with response_id="ask-response" %}{% include "query_result.html" %}{% endwith %}
 
-        <section class="card history-card"
+        <details class="history-section">
+            <summary>{{ t('history_title') }} <span id="history-count"></span></summary>
+            <section class="history-card"
                  id="history-card"
                  hx-get="/api/history"
                  hx-vals='js:{limit:(document.getElementById("history-limit-hidden") ? document.getElementById("history-limit-hidden").value : {{ default_history_limit }}),lang:(document.getElementById("app") ? document.getElementById("app").dataset.lang : "{{ lang }}")}'
-                 hx-trigger="load once, refreshHistory"
+                 hx-trigger="refreshHistory"
                  hx-target="this"
                  hx-swap="innerHTML">
-            <div class="history-head">
-                <h2>{{ t('history_title') }}</h2>
-                <button class="outline history-clear-btn" disabled aria-disabled="true">{{ t('history_clear') }}</button>
-            </div>
-            <p class="muted history-empty">{{ t('loading_generic') }}</p>
-        </section>
-
-        <section class="content-band quality-band" id="quality" aria-labelledby="quality-heading">
-            <div class="content-copy">
-                <h2 id="quality-heading">{{ t('quality_heading') }}</h2>
-                <p>{{ t('quality_body') }}</p>
-            </div>
-            <div class="final-cta">
-                <div>
-                    <h2>{{ t('final_cta_heading') }}</h2>
-                    <p>{{ t('final_cta_body') }}</p>
-                </div>
-                <div class="final-cta-actions">
-                    <a class="button-link primary" href="#start">{{ t('cta_run_locally') }}</a>
-                    <a class="button-link outline" href="/docs">{{ t('cta_open_api_docs') }}</a>
-                </div>
-            </div>
-        </section>
+                <p class="muted history-empty">{{ t('loading_generic') }}</p>
+            </section>
+        </details>
     </main>
+    {% include "help.html" %}
     <footer class="app-footer">
-        <span class="app-footer-copy">{{ t('footer_short_copy') }}</span>
         <span class="app-footer-item">v{{ app_meta.version }}</span>
-        <span class="app-footer-item"><code>{{ app_meta.default_model }}</code></span>
         <span class="app-footer-item app-footer-runtime">
+            {% if search_host %}
+            {{ t('model_api_search') }} · <bdi dir="ltr">{{ search_host }}</bdi>
+            {% else %}
             {{ t('footer_embedding_runtime') }}:
             <strong>
                 {% if app_meta.embedding_runtime.device == 'cuda' %}
@@ -378,6 +202,7 @@
             {% if app_meta.embedding_runtime.model_loaded and app_meta.embedding_runtime.model_device %}
             <code class="app-footer-runtime-slot">{{ app_meta.embedding_runtime.model_device }}</code>
             {% endif %}
+            {% endif %}
         </span>
         <span class="app-footer-item">by <a href="{{ app_meta.author_url }}" target="_blank" rel="noopener noreferrer">{{ app_meta.author_name }}</a></span>
         <span class="app-footer-item"><a href="{{ app_meta.github_url }}" target="_blank" rel="noopener noreferrer">GitHub</a></span>
@@ -386,7 +211,7 @@
     </footer>
     <div id="settings-modal" class="settings-modal" hidden>
         <div class="settings-backdrop" data-settings-close></div>
-        <section class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <section class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
             <header class="settings-header">
                 <h2 id="settings-title">{{ t('settings_title') }}</h2>
                 <button type="button" class="settings-close-btn" id="settings-close-btn" aria-label="{{ t('settings_close') }}">
@@ -400,18 +225,13 @@
             </nav>
             <div class="settings-body">
                 <section class="settings-pane is-active" data-settings-pane="general">
-                    <div class="field">
-                        <label for="settings-history-limit">{{ t('settings_history_limit') }}</label>
-                        <div class="slider-row">
-                            <input type="range" id="settings-history-limit" min="1" max="{{ history_max_items }}" step="1" value="{{ default_history_limit }}">
-                            <span id="settings-history-limit-value">{{ default_history_limit }}</span>
-                        </div>
-                    </div>
+                    <h3 class="settings-scope">{{ t('scope_all') }}</h3>
                     <div class="field">
                         <label for="settings-docs-path">{{ t('settings_docs_path') }}</label>
+                        <div class="settings-current">{{ t('active_folder') }} <code id="active-folder" dir="ltr">{{ app_meta.docs_path }}</code></div>
                         <div class="settings-docs-path-row">
                             <input id="settings-docs-path"
-                                   type="text"
+                                   type="text" dir="ltr" aria-describedby="folder-note"
                                    value="{{ app_meta.docs_path }}"
                                    data-default-path="{{ app_meta.default_docs_path }}"
                                    placeholder="{{ app_meta.default_docs_path }}">
@@ -419,8 +239,11 @@
                                     class="outline settings-inline-btn"
                                     id="settings-docs-picker-btn">{{ t('settings_docs_path_browse') }}</button>
                         </div>
-                        <p class="settings-hint muted">{{ t('settings_docs_path_hint') }}</p>
+                        <p class="settings-hint muted" id="folder-note">{{ t('settings_docs_path_hint') }}</p>
+                        {{ api_notice(embedding=search_host) }}
                     </div>
+                    <h3 class="settings-scope">{{ t('scope_browser') }}</h3>
+                    <div class="query-grid">
                     <div class="field">
                         <label for="settings-answer-language">{{ t('settings_answer_language') }}</label>
                         <select id="settings-answer-language">
@@ -440,18 +263,38 @@
                             <option value="detailed"{% if default_role_style == 'detailed' %} selected{% endif %}>{{ t('style_detailed') }}</option>
                         </select>
                     </div>
+                    </div>
+                    <div class="field">
+                        <label for="settings-history-limit">{{ t('settings_history_limit') }}</label>
+                        <div class="slider-row">
+                            <input type="range" id="settings-history-limit" min="1" max="{{ history_max_items }}" step="1" value="{{ default_history_limit }}">
+                            <span id="settings-history-limit-value">{{ default_history_limit }}</span>
+                        </div>
+                    </div>
                     <label class="settings-toggle-row" for="settings-debug-mode">
                         <span>{{ t('settings_debug_mode') }}</span>
                         <input type="checkbox" id="settings-debug-mode">
                     </label>
-                    <p class="settings-hint muted">{{ t('settings_hint') }}</p>
+                    <button type="button" class="outline" id="settings-reset-btn">{{ t('settings_reset') }}</button>
                 </section>
                 <section class="settings-pane" data-settings-pane="models" hidden>
-                    <section class="settings-models-card" id="settings-embedding-card">
-                    <div class="settings-prompts-head">
-                        <h3>{{ t('settings_embedding_model') }}</h3>
-                        <p class="settings-hint muted">{{ t('settings_embedding_model_manager_hint') }}</p>
+                    {{ api_guide() }}
+                    <div class="model-sections">
+                        <button type="button" data-model-section="answer" aria-controls="settings-models-card" aria-pressed="true">{{ t('answer_model') }}</button>
+                        <button type="button" data-model-section="search" aria-controls="settings-embedding-card" aria-pressed="false">{{ t('search_model') }}</button>
                     </div>
+                    <section class="settings-models-card" id="settings-embedding-card" hidden>
+                    <div class="settings-prompts-head">
+                        <div class="settings-current">{{ t('active_model') }} <code dir="ltr" id="active-search-model">{{ app_meta.embedding_model }}</code></div>
+                        {% if search_host %}
+                        <p class="settings-hint muted">{{ t('model_api_search_managed') }}</p>
+                        {% else %}
+                        <p class="settings-hint muted">{{ t('settings_embedding_model_manager_hint') }}</p>
+                        {% endif %}
+                    </div>
+                    {% if search_host %}
+                    {{ api_notice(embedding=search_host) }}
+                    {% else %}
                     <div class="field">
                         <label for="settings-embedding-model-select">{{ t('settings_embedding_model') }}</label>
                         <select id="settings-embedding-model-select"
@@ -463,7 +306,7 @@
                             <option value="custom"{% if app_meta.embedding_model not in embedding_model_catalog %} selected{% endif %}>{{ t('settings_embedding_model_custom') }}</option>
                         </select>
                         <input id="settings-embedding-model-custom"
-                               type="text"
+                               type="text" dir="ltr" aria-label="{{ t('settings_embedding_model_custom') }}"
                                value="{% if app_meta.embedding_model not in embedding_model_catalog %}{{ app_meta.embedding_model }}{% endif %}"
                                placeholder="{{ t('settings_embedding_model_custom_placeholder') }}"
                                {% if app_meta.embedding_model in embedding_model_catalog %}hidden{% endif %}>
@@ -495,44 +338,52 @@
                                 <p class="muted">{{ t('loading_generic') }}</p>
                             </div>
                         </section>
-                        <section class="settings-models-pane">
-                            <div class="card-title">{{ t('embedding_models_recommended') }}</div>
+                        <details class="model-catalog" id="embedding-catalog">
+                            <summary>{{ t('model_prepare') }}</summary>
                             <div id="recommended-embedding-models-list" class="models-list">
                                 <p class="muted">{{ t('loading_generic') }}</p>
                             </div>
-                        </section>
+                        </details>
                     </div>
+                    {% endif %}
                     </section>
                     <section class="settings-models-card" id="settings-models-card">
                     <div class="settings-models-head">
                         <div class="settings-prompts-head">
-                            <h3>{{ t('settings_model_manager') }}</h3>
-                            <p class="settings-hint muted">{{ t('settings_model_manager_hint') }}</p>
+                            <div class="settings-current" id="active-answer-info">{{ t('active_model') }} <code dir="ltr" id="active-answer-model"></code></div>
+                            <p class="settings-hint muted">{{ t('model_api_default_hint' if answer_host else 'settings_model_manager_hint') }}</p>
                         </div>
                         <button type="button" class="outline settings-inline-btn" id="models-refresh-btn">{{ t('models_refresh') }}</button>
                     </div>
+                    {% if answer_host %}
+                    {{ api_notice(answer=answer_host) }}
+                    {% else %}
                     <div id="models-pull-status" class="models-pull-status" hidden></div>
+                    {% endif %}
                     <div class="settings-models-layout">
                         <section class="settings-models-pane">
-                            <div class="card-title">{{ t('models_installed') }}</div>
-                            <div id="installed-models-list" class="models-list">
+                            <div class="card-title">{{ t('model_api_available' if answer_host else 'models_installed') }}</div>
+                            <div id="installed-models-list" class="models-list"{% if answer_host %} data-api{% endif %}>
                                 <p class="muted">{{ t('loading_generic') }}</p>
                             </div>
                         </section>
-                        <section class="settings-models-pane">
+                        {% if not answer_host %}
+                        <details class="model-catalog" id="answer-catalog">
+                            <summary>{{ t('model_install') }}</summary>
+                            <div class="field">
+                                <label for="manual-model-name">{{ t('models_manual_add') }}</label>
+                                <div class="models-manual-row">
+                                    <input id="manual-model-name" type="text" placeholder="{{ t('models_manual_placeholder') }}">
+                                    <button type="button" class="primary" id="manual-model-pull-btn">{{ t('models_pull_button') }}</button>
+                                </div>
+                                {% if not search_host %}<p class="settings-hint muted">{{ t('models_manual_hint') }}</p>{% endif %}
+                            </div>
                             <div class="card-title">{{ t('models_recommended') }}</div>
                             <div id="recommended-models-list" class="models-list">
                                 <p class="muted">{{ t('loading_generic') }}</p>
                             </div>
-                        </section>
-                    </div>
-                    <div class="field">
-                        <label for="manual-model-name">{{ t('models_manual_add') }}</label>
-                        <div class="models-manual-row">
-                            <input id="manual-model-name" type="text" placeholder="{{ t('models_manual_placeholder') }}">
-                            <button type="button" class="primary" id="manual-model-pull-btn">{{ t('models_pull_button') }}</button>
-                        </div>
-                        <p class="settings-hint muted">{{ t('models_manual_hint') }}</p>
+                        </details>
+                        {% endif %}
                     </div>
                     </section>
                 </section>
@@ -541,6 +392,7 @@
                     <div class="settings-prompts-head">
                         <h3>{{ t('settings_custom_roles') }}</h3>
                         <p class="settings-hint muted">{{ t('settings_custom_roles_hint') }}</p>
+                        <p class="settings-hint muted">{{ t('role_actions_hint') }}</p>
                     </div>
                     <div class="custom-role-server-actions">
                         <button type="button" class="outline" id="custom-roles-export-btn">{{ t('settings_custom_roles_export') }}</button>
@@ -694,7 +546,7 @@
                     <div class="docs-browser-head">
                         <div>
                             <div class="card-title" id="docs-browser-title">{{ t('docs_browser_title') }}</div>
-                            <code id="docs-browser-current-path">{{ app_meta.docs_path }}</code>
+                            <code id="docs-browser-current-path" dir="ltr">{{ app_meta.docs_path }}</code>
                         </div>
                         <div class="docs-browser-head-actions">
                             <button type="button"
@@ -709,6 +561,7 @@
                         <input id="docs-browser-search"
                                type="search"
                                class="docs-browser-search"
+                               aria-label="{{ t('docs_browser_search_placeholder') }}"
                                placeholder="{{ t('docs_browser_search_placeholder') }}"
                                autocomplete="off">
                     </div>
@@ -723,8 +576,14 @@
                 </section>
             </div>
             <footer class="settings-footer">
-                <button type="button" class="outline" id="settings-reset-btn">{{ t('settings_reset') }}</button>
-                <button type="button" class="primary" id="settings-save-btn">{{ t('settings_apply') }}</button>
+                <p id="settings-error" class="query-error" role="alert" hidden
+                   data-default="{{ t('settings_save_failed') }}" data-required="{{ t('folder_required') }}"
+                   data-folder="{{ t('folder_unavailable') }}"
+                   data-partial="{{ t('settings_roles_applied') }}" data-storage="{{ t('settings_browser_unavailable') }}"></p>
+                <div class="settings-buttons">
+                    <button type="button" class="outline" id="settings-cancel-btn">{{ t('settings_cancel') }}</button>
+                    <button type="button" class="primary" id="settings-save-btn" data-saving="{{ t('settings_saving') }}">{{ t('settings_apply') }}</button>
+                </div>
             </footer>
         </section>
     </div>

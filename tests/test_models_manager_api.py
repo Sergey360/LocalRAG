@@ -49,13 +49,43 @@ def test_models_data_returns_installed_and_recommended(monkeypatch):
         'qwen3.5:9b',
         'gemma4:12b',
         'granite4.2:8b',
-        'qwen3.6:27b',
+        'qwen3.8:27b',
+        'qwen4:35b-a3b',
     }
     assert recommended['qwen3.5:9b']['status'] == 'stable'
-    assert recommended['qwen3.5:9b']['download_size'] == '6.6 GB'
-    assert recommended['qwen3.6:27b']['status'] == 'experimental'
+    assert recommended['qwen3.5:9b']['download_size'] == '6.6–7.6 GB'
+    assert recommended['qwen3.8:27b']['status'] == 'experimental'
+    assert recommended['qwen4:35b-a3b']['download_size'] == '37 GB'
+    assert recommended['qwen4:35b-a3b']['status'] == 'experimental'
     assert recommended['granite4.2:8b']['language_note']
     assert payload['pull']['status'] == 'idle'
+
+
+@pytest.mark.parametrize("requested,installed,selected", [
+    ("fixture/model:1", False, "other:default"),
+    ("fixture/model:1", True, "fixture/model:1"),
+    ("fixture bad tag", True, "other:default"),
+])
+def test_web_model_preflight_matches_form_selection(monkeypatch, requested, installed, selected):
+    from types import SimpleNamespace
+    from scripts.web_response import WebResponseError, require_installed_model
+
+    names = ["other:default"] + ([requested] if installed else [])
+    monkeypatch.setattr(main, "fetch_ollama_model_inventory", lambda: [{"name": name} for name in names])
+    response = client.get("/api/models/data", headers={"X-Request-ID": "web-eval-models-test"})
+    assert response.status_code == 200 and response.headers["X-Request-ID"] == "web-eval-models-test"
+    catalog = response.json()
+    assert catalog["ok"] is True and catalog["default_model"] == "other:default"
+    available = [row["name"] for row in catalog["installed"]]
+    assert available == names
+    assert main.server_runtime.service.model(requested, available, SimpleNamespace(custom_role=None)) == selected
+    if selected == requested:
+        require_installed_model(response.content, requested)
+        with pytest.raises(WebResponseError, match="default model mismatch"):
+            require_installed_model(response.content, requested, require_default=True)
+    else:
+        with pytest.raises(WebResponseError):
+            require_installed_model(response.content, requested)
 
 
 def test_embedding_catalog_includes_modern_candidates(monkeypatch):
@@ -271,6 +301,8 @@ def test_embedding_models_pull_endpoint_rejects_invalid_name(monkeypatch):
 
 def test_ollama_pull_worker_marks_error_from_stream_event(monkeypatch):
     class FakeResponse:
+        status_code = 200
+
         def __enter__(self):
             return self
 
@@ -280,11 +312,11 @@ def test_ollama_pull_worker_marks_error_from_stream_event(monkeypatch):
         def raise_for_status(self):
             return None
 
-        def iter_lines(self, decode_unicode=True):
-            yield '{"status":"pulling manifest"}'
-            yield '{"error":"pull model manifest: file does not exist"}'
+        def iter_lines(self):
+            yield b'{"status":"pulling manifest"}'
+            yield b'{"error":"pull model manifest: file does not exist"}'
 
-    monkeypatch.setattr(main.requests, 'post', lambda *args, **kwargs: FakeResponse())
+    monkeypatch.setattr(main.model_backend.http, 'post', lambda *args, **kwargs: FakeResponse())
 
     main.reset_model_pull_state()
     main._pull_model_worker('google/translategemma-12b-it')

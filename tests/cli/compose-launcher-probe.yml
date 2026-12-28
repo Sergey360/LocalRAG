@@ -1,0 +1,25 @@
+# Preserve the real server command/entrypoint; only replace its ASGI app.
+services:
+  ollama:
+    networks: !reset []
+    network_mode: none
+  localrag:
+    image: ${LOCALRAG_TEST_SERVER_IMAGE_ID:?Supply the inspected local server image ID}
+    build: !reset null
+    pull_policy: never
+    restart: "no"
+    depends_on: !reset {}
+    networks: !reset []
+    network_mode: none
+    ports: !reset []
+    environment:
+      LOCALRAG_LAUNCHER_PROBE_EVENTS: /data/home/launcher-events.jsonl
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - type: bind
+        source: ./tests/cli/launcher-fixture.py
+        target: /app/main.py
+        read_only: true
+        bind:
+          create_host_path: false
+networks: !reset {}

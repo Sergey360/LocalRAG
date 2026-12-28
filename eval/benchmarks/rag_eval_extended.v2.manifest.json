@@ -1,0 +1,921 @@
+{
+  "schema_version": "localrag.benchmark-manifest.v1",
+  "contract_version": "1.0.0",
+  "benchmark_id": "rag_eval_extended",
+  "version": "2.0.0",
+  "matcher_version": "localrag.facts.v1",
+  "seed_sha256": "ea9884322cb5c4d96ebb4127f463b64fe62ac2a87bb3b463a0a1602418555513",
+  "parent": {
+    "git_commit": "0d4b470019d17d908bf06acff17a2f2abad2b265",
+    "path": "eval/rag_eval_extended.json",
+    "git_lf_sha256": "4a7e8ac7eae49d559fe55f9e8360ea09373c5d5d1d35cda7b22911510e67b98c",
+    "historical_raw_sha256": [
+      "4a7e8ac7eae49d559fe55f9e8360ea09373c5d5d1d35cda7b22911510e67b98c",
+      "f9ea4aad326c285b3f6951e506e4eb59f4ae57ad878e734cb376e4ab9f35a1ed"
+    ]
+  },
+  "source_packet": {
+    "files": {
+      "cases.json": "9a085563f7233d0fba3515f8daf0fd85050ca2cc83bd060dab75147371dbc1e3",
+      "reviewed-sources.json": "1fa5e79403b5493d4e4469c7f85f510af3be139aa2e51f692180cc1968258012",
+      "source-grounding-prep-20261015.md": "2dd4e835798600b619df9c57c1c16ada9699c18a02b406e34cb9ed004ba86889",
+      "verification.json": "289f64f3cd2f67b715e83b83770f639a28131d14a427341b5108ac84c3c1c3b6"
+    },
+    "sha256": "e440beeb54a94fefac60b7b0eed136b6b358be14bb5ce1d7ff94f90a010eafd2",
+    "acceptance": "traceable_references_only",
+    "review_kind": "operator_declared"
+  },
+  "sources": [
+    {
+      "id": "S01",
+      "file": "Айболит.txt",
+      "sha256": "d4e6b1dec7a982bc85e187a02e30100817e2ad13adc03283dc49a2fb414aa0a9"
+    },
+    {
+      "id": "S02",
+      "file": "Алгебра и начала анализа. 10 -11 класс. (А.Н. Колмогоров. 1990 год).pdf",
+      "sha256": "29c1c6ef1942699b4b799327b20878ac87fa09c29debdefe02e4cb4e74c98799"
+    },
+    {
+      "id": "S03",
+      "file": "Арифметика. Учебник для первого класса начальной школы. Цветной (А.С. Пчёлко. 1959 год).pdf",
+      "sha256": "e75189da9f3116902bfe40d3eeb7e456642a8ec873f5760ee246656e883d6643"
+    },
+    {
+      "id": "S04",
+      "file": "Букварь. 1 класс. (1959 год).pdf",
+      "sha256": "0d265bb2e3bd00e586c56f807304df64da7123bf2415447787b38f18325b37fc"
+    },
+    {
+      "id": "S05",
+      "file": "Букварь. 1 класс. (1987 год).pdf",
+      "sha256": "04255a0d40d22df56743a6fcfdb77d4c99270ecdb83633512db674ad4d8e4ab0"
+    },
+    {
+      "id": "S06",
+      "file": "География. 8 класс. ( Н.Н. Баранский. 1933 год).pdf",
+      "sha256": "1b54065aacb13369eb1bc86787b7438ef8e87c19307c0c5c2936d6463a19c589"
+    },
+    {
+      "id": "S07",
+      "file": "Дидактические материалы по математике для 5 класса средней школы. (А.С. Чесноков. 1990 год).pdf",
+      "sha256": "039b3de4fe914f28f7310507d649c302570e915118882ca811145a9cf8afb9ba"
+    },
+    {
+      "id": "S08",
+      "file": "История средних веков. V - XV века. (В.Е. Степанова. 1969 год).pdf",
+      "sha256": "640c887e180ed4067b43861385da83cf89781c7c02fb8939220f3a6f165e646b"
+    },
+    {
+      "id": "S09",
+      "file": "История СССР. Часть 3. 10 класс. (А.М. Пенкратова. 1952 год).pdf",
+      "sha256": "ca3db5cd78105453d9b7c55303bd363207d7cbca3f18f5a29f3a4df5ac4553a8"
+    },
+    {
+      "id": "S10",
+      "file": "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf",
+      "sha256": "b4bc8d29a0a89bdc08d2b3c3d24d1292dd38d1638fa42f04b67b5bbb9cd68b71"
+    },
+    {
+      "id": "S11",
+      "file": "Логика С.Н. Виноградов. 1954 год) - crop.pdf",
+      "sha256": "ed018100ce6c0814e57c40245d7816a7de0b88825e4a345e8ff5331997e3ef4d"
+    },
+    {
+      "id": "S12",
+      "file": "Логика. Учебник для средней школы. (С.Н. Виноградов. 1954 год).pdf",
+      "sha256": "286d0af4096717310ee4cb74ba946a61737dceb220630a041e1dd1a9a84625c8"
+    },
+    {
+      "id": "S13",
+      "file": "Математика. 3 класс. (А.С. Пчёлко. 1991 год).pdf",
+      "sha256": "f1b51fc6a096b27e91f4accb0e9a9648e38c284fe3622fc2171594c8dd11b3c3"
+    },
+    {
+      "id": "S14",
+      "file": "Математика. 5 класс - учебное пособие. (А.И. Маркушевич. 1971 год).pdf",
+      "sha256": "1d9a796ac110cb9678a77bd4da94baa77821168047d98c60d86991a9e59a4515"
+    },
+    {
+      "id": "S15",
+      "file": "Рисунок. Учебное пособие для ВУЗов (С.В. Тихонов. 1983 год).pdf",
+      "sha256": "ac19abd4d14a5b772f728d628cc9171b5bee2a989d6bbd23d61e8eb39e720015"
+    },
+    {
+      "id": "S16",
+      "file": "Родная речь. 1 класс. (1963 год).pdf",
+      "sha256": "3b148f62f1f9106f6611a155c8a0fdcedf60bcecbc04c5f4f7dba9f37d1c6c44"
+    },
+    {
+      "id": "S17",
+      "file": "Русский язык в картинках. Часть I. (И.В. Баранников. 1982 год).pdf",
+      "sha256": "3b1b5afddeb90d9af2b2599adef44fdda7d75670f0c94379dbfe9c2e764a6168"
+    },
+    {
+      "id": "S18",
+      "file": "Русский язык. Учебник для первого класса. Цветной. (М.Л. Закожурникова. 1965 год).pdf",
+      "sha256": "eedc3490758af1afe56c3a6f13e21f0a533e78e55dff507b5fbcdc38bcabb013"
+    }
+  ],
+  "cases": [
+    {
+      "id": "RAG-001",
+      "parent_case_sha256": "26196e807ea3a9af2a002ed4a56447a6123f2332cd7348f95760c70a66986fec",
+      "case_sha256": "83e69103b6dedb5689a43940c2621390c2646f84d0dca1e0b1e158e6ef8d1c87",
+      "parent_question_sha256": "aa0b79a310f44d6991320083c338c39705938ef8036a950d48b0ec7104771da5",
+      "question_sha256": "aa0b79a310f44d6991320083c338c39705938ef8036a950d48b0ec7104771da5",
+      "parent_predicates_sha256": "ce3052ec5f93bf50407c25bdb6d5c01bb351eae4532681a766698883f0322ae9",
+      "predicates_sha256": "ea8045ce5c8a5ad4904536eb071ca63ba7834e7682d98a12f248e8184efa85d1",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            2,
+            3
+          ],
+          "printed_page": null
+        }
+      ],
+      "rationale": "Автор указан перед названием: Корней Чуковский. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-002",
+      "parent_case_sha256": "5c3e4fe1fa8025f203514f56313327fc31a4e0c1b1b959560375991044118bc3",
+      "case_sha256": "0dd593a6c4fcb9c2d4ec4d7a27946d45e605618df666e6e68ad8031965422ab8",
+      "parent_question_sha256": "4603bb4268b75b36c7f787437160c86488c2cf9e0665a5efcaaddd1c53cd0592",
+      "question_sha256": "4603bb4268b75b36c7f787437160c86488c2cf9e0665a5efcaaddd1c53cd0592",
+      "parent_predicates_sha256": "3180a160c0f0d07c45dfe10905c4b4fd9734218367e2f2e481d309cbdd029bb9",
+      "predicates_sha256": "f3f14c48f2d7877a51ce005e52ed88896d3add5bc7460178fbab92425ac0027b",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            37,
+            44
+          ],
+          "printed_page": null
+        },
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            70,
+            75
+          ],
+          "printed_page": null
+        },
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            85,
+            89
+          ],
+          "printed_page": null
+        },
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            100,
+            106
+          ],
+          "printed_page": null
+        },
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            155,
+            163
+          ],
+          "printed_page": null
+        }
+      ],
+      "rationale": "Главное место назначения и прибытия - Африка. Транспортные эпизоды относятся к разным действующим лицам. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-003",
+      "parent_case_sha256": "0fb746bd28853f31d959207f0b1c7f7360169993684c38cc14b0669ea302d194",
+      "case_sha256": "8ca7e750df0aa6adecdc61ad6a45cc441bc69a62cd6b3582656f7cbd37f44ee4",
+      "parent_question_sha256": "d654093c08ac4a6aa5232550d2e77a0c8be5b0b37881982ce2a1ee533cc5c021",
+      "question_sha256": "d654093c08ac4a6aa5232550d2e77a0c8be5b0b37881982ce2a1ee533cc5c021",
+      "parent_predicates_sha256": "a8064aeef1461a54a7d1400b1c9df7fb9998c40bc22420c961626b14ccdb29d6",
+      "predicates_sha256": "20124c0642b422a176186c7369ec21e829236ed542d11157b1b19a08af9bf9f0",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S01",
+          "physical_page": null,
+          "line_range": [
+            37,
+            40
+          ],
+          "printed_page": null
+        }
+      ],
+      "rationale": "Доставщик - шакал; отправитель - Гиппопотам. Не смешивать роли. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-004",
+      "parent_case_sha256": "99c1e9b79692f5819a5d90e2104346cc0390bd3621015266c3ac6794c44391d8",
+      "case_sha256": "20035076ca608dfa34140cfbfe7921a676276a7fd13488ed3fb54f9823785f8a",
+      "parent_question_sha256": "b47dfb9b38d14fa0e660df6810ff3439dda310d387554b07c85ff819ea349c16",
+      "question_sha256": "b47dfb9b38d14fa0e660df6810ff3439dda310d387554b07c85ff819ea349c16",
+      "parent_predicates_sha256": "b8bc6f3586c634b5c4747ff585913f9d262a214a7e99f739c1b643bec182cd55",
+      "predicates_sha256": "c803ce436529eeb6cb1fd1a5ac27fced21c62b3d50ba02b4a1949b830de492bf",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S02",
+          "physical_page": 3,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Учебник предназначен для 10-11 классов средней школы. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-005",
+      "parent_case_sha256": "c179e6cc1f4826ac41a38aadc1a37bf7492953e286cfc22e0116d6ee57e9d94a",
+      "case_sha256": "293ea520d671e592d863c93c275446c4f7e4ae2e054137dc9a5e800dff2535e2",
+      "parent_question_sha256": "f5d7e5e8ddc773d19162e2ae1b7b3da420e93012cdd6d3c6902c217cdb91acc5",
+      "question_sha256": "f5d7e5e8ddc773d19162e2ae1b7b3da420e93012cdd6d3c6902c217cdb91acc5",
+      "parent_predicates_sha256": "97e6a657ffa3cfb48f4094527a10013938589474f50fed93db8624107267b66e",
+      "predicates_sha256": "bb27bd1a11d356a8c37f772b77b0d57d0c4da6dba2770654429bdcbd56a06075",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S02",
+          "physical_page": 3,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S02",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "А. Н. Колмогоров является одним из пяти авторов и редактором, а не единственным автором. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-006",
+      "parent_case_sha256": "8c659745bf93e41f78239491aed5fc0e82ee2ee15e4b3b79fee8a538c631ed5e",
+      "case_sha256": "cc670f9f37d2c00651de35535fb77d8a156fb6d159fd1469f0fcbc1792f0d4df",
+      "parent_question_sha256": "e7c5749e1a9dd4656fbe3c2d8cb090d7d2988898a8e89719b9d2e47e7cf344ca",
+      "question_sha256": "e7c5749e1a9dd4656fbe3c2d8cb090d7d2988898a8e89719b9d2e47e7cf344ca",
+      "parent_predicates_sha256": "dd2b631d8c5c4622eafecbd1a190a179e2dcd132896e35865293543991dabddd",
+      "predicates_sha256": "b897fbe82ab7c5b5b904856dbb08e14c47b56b8bd0f70366b089081f3b82966c",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S03",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Для первого класса начальной школы; авторы А. С. Пчёлко и Г. Б. Поляк. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-007",
+      "parent_case_sha256": "bd8019ae0582ccb7eddc8b3b086a968e2db838f2e2b5a165ef1af70b76bcc7c6",
+      "case_sha256": "fc622b6f89ff08817fc4c6661fc1a8cb38298f38216cc9c7ecf25dbf21edab08",
+      "parent_question_sha256": "3c2c6d1520780f9239e3a2899dd00225392343017be191939bc7aa05ae517029",
+      "question_sha256": "3c2c6d1520780f9239e3a2899dd00225392343017be191939bc7aa05ae517029",
+      "parent_predicates_sha256": "8a9cba18d52e47a80325d1e5356251eba1b483e85cbbd042bc51d2e02346f43c",
+      "predicates_sha256": "029753a7a92e47651c0300771239150538328cccbab060a6e120f9ae76e3fcd4",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S04",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "На обложке букваря 1959 года указана А. И. Воскресенская. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-008",
+      "parent_case_sha256": "6350af5f3b375c15486dadd414bf3cd5f707a600328091116fa91e36b7c98056",
+      "case_sha256": "683a67adaa7d127b9d2006970659c5fcec1241f3543feb7b78eece26cc7522eb",
+      "parent_question_sha256": "80fcbaafc8032273bd8ea8cd7b7f0e489f989952e9b912d1ef4144934f63d87e",
+      "question_sha256": "80fcbaafc8032273bd8ea8cd7b7f0e489f989952e9b912d1ef4144934f63d87e",
+      "parent_predicates_sha256": "3659d4c210e6a4529e2d6b6d4efe13b35056896d39c9025d8e3b696c681d2068",
+      "predicates_sha256": "f66ae3987f6eb3abf50a8fbf10de85d8a707a96771efbf162e4b6270138a00a4",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S10",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Автор пособия - О. В. Творогов. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-009",
+      "parent_case_sha256": "d2381fdffe867306efb82f2fd57b5bfbd2eed1ca68d83726f602ac48cd901698",
+      "case_sha256": "adaf401a84bc44c34e2cd3a21927e33f3588f2fe3c7866fab72c0877ad258db0",
+      "parent_question_sha256": "f82d79809947267fb01dca56081d667fd21cf0f5c8d9bc964042c639451ce3f3",
+      "question_sha256": "f82d79809947267fb01dca56081d667fd21cf0f5c8d9bc964042c639451ce3f3",
+      "parent_predicates_sha256": "f2fe9eb349a4eb8fcf25eebae42054734abd46f396c595c0ae063b7fd15fc1bf",
+      "predicates_sha256": "a7e529afc32908fb9a01048ea9f942d5c0ef138db8258eae3bdd18cd9ed2f4aa",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S10",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S10",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "В оглавлении есть оба ожидаемых произведения; это примеры, а не полный перечень всего оглавления. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-010",
+      "parent_case_sha256": "49df8cd4e4075dfb3fca019b0e9ebbf629212791173acbdcd4c9845739dc77cd",
+      "case_sha256": "b7ac09a4a75c9b22ca07be634ff5cda62b00a6d20bcf18d9959a6d30b6b15d03",
+      "parent_question_sha256": "3a254ae55d68b4d203eb8241a741c290f02f8ad464abdb110494dc673b6ebf95",
+      "question_sha256": "3a254ae55d68b4d203eb8241a741c290f02f8ad464abdb110494dc673b6ebf95",
+      "parent_predicates_sha256": "66818433ee1aba46c00fedf9a5220ef68e28d1dd85a5d0286b7e7c7aacab2e7b",
+      "predicates_sha256": "465d93cdcccdedc4b0583b63b8e30015360bd2c878307b29087b4f18114ad208",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S11",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": "3"
+        },
+        {
+          "source_id": "S12",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": "3"
+        },
+        {
+          "source_id": "S12",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Глава I - «Предмет и задачи науки логики»; обсуждаются правильное построение мыслей, логические законы и формы. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-011",
+      "parent_case_sha256": "bfc32f13c9dd2634456c73b266c03422f9af83c08208aa0d99c83d9d0f1c52db",
+      "case_sha256": "2aa779ad307091b17ed8d8214b208583ea8c8091d2a856b3c0fa7e142ffeb2bc",
+      "parent_question_sha256": "3e880ac7eeaaa6e5a320ac61bad36790058939fbf12bab37e3c79d4caf538e8c",
+      "question_sha256": "3e880ac7eeaaa6e5a320ac61bad36790058939fbf12bab37e3c79d4caf538e8c",
+      "parent_predicates_sha256": "0602b0df97bce4b8c05186d40905d16b59498b0c4c7ff77bdefe44db8613dbda",
+      "predicates_sha256": "4aab2206b47fc50336f0809101bee94359be581a0fec184d70e00ca0b0271cb2",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S11",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": "3"
+        },
+        {
+          "source_id": "S12",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": "3"
+        }
+      ],
+      "rationale": "Правильное мышление необходимо в труде и быту, учебной и общественной работе, научном трактате и школьном сочинении - везде и всегда. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-012",
+      "parent_case_sha256": "bce36535c21aec44e29c32c5d45d24a3fd4d773b56923c4017dc3808d87425df",
+      "case_sha256": "68827ef7f0a445e8741bb23b4b52ea23c5db1bd7b6da0bbee0617a2becce59bc",
+      "parent_question_sha256": "7978750095d49501131740c5390262dadd94fa850d0ef983eb53273320fdf839",
+      "question_sha256": "7978750095d49501131740c5390262dadd94fa850d0ef983eb53273320fdf839",
+      "parent_predicates_sha256": "23f978517517e6ef917d74925764aa763329a308c1a46b602ac98e0e209df5b2",
+      "predicates_sha256": "1cde066990493b1c0e0b708c0ef4267db6d83477590b42e46b78c74b982a1963",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S15",
+          "physical_page": 5,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S15",
+          "physical_page": 6,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Пособие для студентов архитектурных специальностей вузов; конкретнее, архитектурных вузов и факультетов. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-013",
+      "parent_case_sha256": "4c72aa49c6ab21d03e08acea8809d43b1c09d074d470f38242c256eb7123f355",
+      "case_sha256": "803dc1159980f418fe2a6f605f73c4de71b8226cc246cad9a8776cbba6721929",
+      "parent_question_sha256": "7c3ed4bbc62450fcfc17c4b8ab83df3a5104b386fc066437ad5a1db1d9b196ac",
+      "question_sha256": "7c3ed4bbc62450fcfc17c4b8ab83df3a5104b386fc066437ad5a1db1d9b196ac",
+      "parent_predicates_sha256": "491e8ad18f392c0e73f97f0489f968f97f9032d827bed6ebd13e0d137e8c3015",
+      "predicates_sha256": "cac4d283e639b508d319d8413c064cd53555ad4d40dbf274fb75ea64f29249af",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S16",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Книга для чтения в I (первом) классе начальной школы. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-014",
+      "parent_case_sha256": "1f50ff7e8f91be39edc74e7a0fd9f3541ef3b212c1617a3f789afa3964a4db9d",
+      "case_sha256": "0565bc93f1e5bb75e137736c45dfe60839369df57fe10c4e4248c01f32ae85c3",
+      "parent_question_sha256": "5fff13ceb0f9cb9e170069cfb374da193274f9244aa5ca72be93a52148474353",
+      "question_sha256": "5fff13ceb0f9cb9e170069cfb374da193274f9244aa5ca72be93a52148474353",
+      "parent_predicates_sha256": "c9c1817059d7470cfee33d925aefe98f7ff7070c65f0093c3e0c1d1b196f709c",
+      "predicates_sha256": "ca1dc4519d59ca89e6e600c31a44353be070ab0e78d037b65bd8d9fbcfadf4b1",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S18",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Учебник русского языка для первого класса; соавторы Закожурникова, Костенко, Рождественский. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-015",
+      "parent_case_sha256": "70ab86ddd9d2f1fde9d12e848ffbd92ae8a6bbfafa58c8d13a53c994d929581f",
+      "case_sha256": "1aba42360ffa7d259f629036ce7cbbec4d2ae64f9ad9f8d0e03783421a88dc96",
+      "parent_question_sha256": "4a34e8a316512330dff5aa7dfb93f15af7d773d7bf0981b6b68baf8f895eb865",
+      "question_sha256": "4a34e8a316512330dff5aa7dfb93f15af7d773d7bf0981b6b68baf8f895eb865",
+      "parent_predicates_sha256": "73f7470164905a234bbc0084dd6247e528ce56603ef53996c07804040514a1a8",
+      "predicates_sha256": "683627e1b2f5b642816bf06c734324bec9ede288e2e4e8add044c869490db2e3",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S06",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Автор - Н. Н. Баранский. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-016",
+      "parent_case_sha256": "1852f60d3271e3f5213e795aabfa411b100ccb00ec9eb90c0a4736e2eca595c8",
+      "case_sha256": "f527ab5699114a753797c648e5f176b17b0ca6ae688c4d5321d26bb4ccf4ba6d",
+      "parent_question_sha256": "0b0a11451e023f478185e24c681b374ff9c65d8a1c92984cb7102ed90cb44085",
+      "question_sha256": "0b0a11451e023f478185e24c681b374ff9c65d8a1c92984cb7102ed90cb44085",
+      "parent_predicates_sha256": "76e17e4661e176eec2ecb8b91f9cb07ea8967412fd1e725a8e59edd79a872c84",
+      "predicates_sha256": "efef5a09282450af1e7b3f3416ed319bceaac273093b362267c71c92b55af89b",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S06",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Точное обозначение источника - «8 год обучения»; это основание для обозначения класса в benchmark. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-017",
+      "parent_case_sha256": "e5e5d36c50550f4a401a11fbe0a3e075450014297e475d705fde5979330efe8c",
+      "case_sha256": "41f9f76b3e99e56e03d8b7241978c0d16b83b36c9e7df9f9624adc161c534d34",
+      "parent_question_sha256": "3bc354e0f8b5eed4b6ada1da56034516ccfe5c9d6e6d21ea154fe5e1b917ae36",
+      "question_sha256": "3bc354e0f8b5eed4b6ada1da56034516ccfe5c9d6e6d21ea154fe5e1b917ae36",
+      "parent_predicates_sha256": "c5d57b416d0135a9f06f3e406892a649c003a24f38ad29f5e16cda60e9c3e29b",
+      "predicates_sha256": "056268cd14b251a1915e5bb4e8345a1930271d127f235784a3f2919afeee5252",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S07",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "А. С. Чесноков - соавтор вместе с К. И. Нешковым. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-018",
+      "parent_case_sha256": "5ca86bcf11e636f0bfb051104db220daaa5b5065083db74b6e4bb89704ce5829",
+      "case_sha256": "19bb5cf3f8dfa24e62463945e33e52deeb4f7eb9fa9c4ce5767de0469984f912",
+      "parent_question_sha256": "32781bb42d7f5e969ca674a3aac85dab989ca508a76d117ad4e3f56792a217b2",
+      "question_sha256": "32781bb42d7f5e969ca674a3aac85dab989ca508a76d117ad4e3f56792a217b2",
+      "parent_predicates_sha256": "70fddb687ebfbc1d1b50eec4372239f8b1b19bcdeba163352715503ed371c05d",
+      "predicates_sha256": "6694dab197c4e400ed0c544a4e684bd554ce9e15a18b7e1ca1085783270f4505",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S07",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Для 5 класса средней школы. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-019",
+      "parent_case_sha256": "883ecdfb32c60f37e66f9adfcb2774a5f7aae57cef9a4d7dd265585b096992ce",
+      "case_sha256": "5c2a0e4d148ca9fc2ebe0119263a754a0dce464b11982f18ef838ddd4cb3b8f8",
+      "parent_question_sha256": "da0f9c1f257b23d2dca0d826f2b6832fcdff127ce7331358d96cfc18c11c5114",
+      "question_sha256": "fca012b1fb6bf3d973021cce9c3cfe96f8eea55d86ceb8a47c7a2d8331da1609",
+      "parent_predicates_sha256": "5cbf74dd9406a68174e0b9f0f09c4f5d5b63b1c4c24fb4f386192a00d5b286bc",
+      "predicates_sha256": "f4837f2b605f02bc531a7000527429358708effe6b1025d9eaa2c2b2424f2d2e",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S08",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S08",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Ожидаемое имя В. Е. Степановой присутствует, но источник - хрестоматия/пособие для учителей двух составителей, а не учебник одного автора. V2 explicitly repairs the source-backed question/predicate discrepancy; historical v1 results remain unchanged. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-020",
+      "parent_case_sha256": "a49bb25f835c021d4cd69e29f603bcb7f9352db370fd4b307f1ac412befaf2a1",
+      "case_sha256": "8a617347a14d8d11d417d83028d511a1c516e901de4b84b8a84fb9d466150166",
+      "parent_question_sha256": "4b97a1928b6118adc3388985799485d94cfa9071ca22e22e0487d6aa2e777d29",
+      "question_sha256": "12e835121d5d38e47ed3d47bb5279c134baa0f2680f71518048ccceabd65cf2b",
+      "parent_predicates_sha256": "cc0b86d683da2ce76ce86f8e6f9f4d4075311afe121227a57691678fc88605ed",
+      "predicates_sha256": "6dc32b2e2e1d8b2b020c529e93ee2556ccd62dcfb977fb015599caf1513d9fd8",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S08",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Диапазон на титуле V-XV века. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-021",
+      "parent_case_sha256": "b3ac29cbc6c4371485644e88c46ebbdd5d02343b048dd7d69b1a861fab4577c4",
+      "case_sha256": "4680c5d9df81159d8af1d6fc9d0c1bfab482674b21767d2c5669864886f40ae1",
+      "parent_question_sha256": "e9655fe8948e01a6cb3dca50220bba6316945176d7d7ff2a6933b1396dafe197",
+      "question_sha256": "e9655fe8948e01a6cb3dca50220bba6316945176d7d7ff2a6933b1396dafe197",
+      "parent_predicates_sha256": "80949b36abed8f4707ce33234ddfba199e8a55a991bc9b827401c24d8ea6c5bd",
+      "predicates_sha256": "04a8b796d1ea4b123b06476bd01e6567730e33b13313b478563435bdeed03012",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S09",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S09",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Часть третья, учебник для10класса средней школы. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-022",
+      "parent_case_sha256": "c85e3b9fc5c803dbbab7396486e9903045b0168a99c54f84e5989946ee662dba",
+      "case_sha256": "f3cf3e5486682b61a20c781aadba07d4a16f008b37bb24fa28f2601cbac4ac25",
+      "parent_question_sha256": "2c2cc436ee3ec2546a8f8346aa232cf14fec8d0b24ab5380dcfd588cb1fc351b",
+      "question_sha256": "2c2cc436ee3ec2546a8f8346aa232cf14fec8d0b24ab5380dcfd588cb1fc351b",
+      "parent_predicates_sha256": "0666dd3b7ae795b9a00af99142c0776502ca536aa36b8f5bd682168f3e9666f4",
+      "predicates_sha256": "d3718fa8514f9a93d4f4072e0d990059e97d1a277498dac1149bc7fa4c1744ea",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S09",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "В expected_contains и имени файла «Пенкратова», на титуле «Панкратова». А. М. Панкратова - соавтор и редактор. V2 explicitly repairs the source-backed question/predicate discrepancy; historical v1 results remain unchanged. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-023",
+      "parent_case_sha256": "3bdaf5a4413f98b84c736ac4611737fd901bd669065b635be79a434d04f875f3",
+      "case_sha256": "dc75fe2638e31ea071d960baccad07429fb32f8f3ea1208d2dd859db9fa7df6a",
+      "parent_question_sha256": "b058375ffb950d1ecf5591ec536f1dc80ddd32f9ac8a4d0dc225d08259a9aa77",
+      "question_sha256": "b058375ffb950d1ecf5591ec536f1dc80ddd32f9ac8a4d0dc225d08259a9aa77",
+      "parent_predicates_sha256": "ddcc8640cdb7d236642a10664f86fd3cc9a96ee36f12bd3f7ab6d100f0ea2d18",
+      "predicates_sha256": "cd1c4ee9cb01ad7afb2b6e599fc2c347e4c0345a1ff6a8b33f13d6ec88d6787d",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S13",
+          "physical_page": 5,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S13",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "А. С. Пчёлко - один из четырёх авторов. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-024",
+      "parent_case_sha256": "5ea3293831dddbf5a7283f47342d5771b348cd7d3702dc64d752826a1c5deb7c",
+      "case_sha256": "a1f7174655880d5bd2e833d5ef76fc5e065ff9a5c602e0d9dc264f5a8e95abc0",
+      "parent_question_sha256": "4a3e0bfb062770097def40a2318f40c39688749e49c0091b7ce97adb74e3e248",
+      "question_sha256": "4a3e0bfb062770097def40a2318f40c39688749e49c0091b7ce97adb74e3e248",
+      "parent_predicates_sha256": "f19169775bf2e388eabe8c272defe0975843798ee3cd53e621610c7a375e2616",
+      "predicates_sha256": "a042712583268f80b40f77f1c34c585b791d0f45b1868fade725c813405b8da5",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S13",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Учебник для3класса трёхлетней начальной школы. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-025",
+      "parent_case_sha256": "16dc1624012b8e74c9caf547ff91d978a13b7b53fb186e7d7609151ccf0d3869",
+      "case_sha256": "12540dba74da51626378bb72580860b23a52469ac4dd218e0804706bbeaa6904",
+      "parent_question_sha256": "cc217ba184ffe48393b7be711f8fea4e98c4860ed1db986b2dca2ae9b6ee2fda",
+      "question_sha256": "6eaa5f91ce8db4140ecfdaacba2737928a0c01230fbf557aa380e29eb08f653b",
+      "parent_predicates_sha256": "c4d8e3be20cb231f1d214d0ae1cecd26d71843c6de7b81458bace31c9c5079fc",
+      "predicates_sha256": "b52ff85e8cfced586e6caffab8e7e079b43f8164ebb839d627f4de18c2202ac1",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S14",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S14",
+          "physical_page": 3,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "А. И. Маркушевич указан редактором, а список авторов содержит пять других лиц. V2 explicitly repairs the source-backed question/predicate discrepancy; historical v1 results remain unchanged. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-026",
+      "parent_case_sha256": "ddef23efcd517140d814a9e27a52ffc3fbd049e34431e483fc49943a0ce1342c",
+      "case_sha256": "9f3badfee94df96c0b40a815843ca7a1e95815a865b11656f13bbd2aab02bc94",
+      "parent_question_sha256": "2eb8d8d2eefc9ed631c7f2aacf91782dab5be526c60d0199da81729086b03b6c",
+      "question_sha256": "2eb8d8d2eefc9ed631c7f2aacf91782dab5be526c60d0199da81729086b03b6c",
+      "parent_predicates_sha256": "2fb370a20d21b8d490c8a0ae614110d35ff92459a8a167c9ba4d19d195078b42",
+      "predicates_sha256": "6ad56c6348b9f7eb7cea53830b9daa4d1e0cfe9bd711f0a47e2732444d4121ac",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S14",
+          "physical_page": 2,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S14",
+          "physical_page": 3,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Пособие для5класса. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-027",
+      "parent_case_sha256": "1d471e65167fc3c2036ea88f904d483ed4457b1d62250aecef23455689485183",
+      "case_sha256": "bc517b23cb0761bd91f60e11773fb60bb81d97c0f847d8c8077126a2a7140be5",
+      "parent_question_sha256": "8be03d6f159fe7243c05feeeaaf19f21791a275f16aba33227a41622bcc2126d",
+      "question_sha256": "8be03d6f159fe7243c05feeeaaf19f21791a275f16aba33227a41622bcc2126d",
+      "parent_predicates_sha256": "8b6b670e0c4b4586e90348da61e8504e2d914d1963e90305a3be9d6522699999",
+      "predicates_sha256": "dc131e08e47fd1dd35804e4ed5f5eee714a708b7600bb2b6783d0c5033370fea",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S17",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "И. В. Баранников - соавтор вместе с Л. А. Варковицкой. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-028",
+      "parent_case_sha256": "44b64054d53e7f26de2b59849afc7553748b21502a3dc76133bc7ae140870dbb",
+      "case_sha256": "a28b690e61ea05612dc82cd1689dc74de64422e32d91be58f604d5749229221a",
+      "parent_question_sha256": "03d8c2fc1fb811852d80667c5f2675ecbcc4211725c424cff3f8941890b948e6",
+      "question_sha256": "03d8c2fc1fb811852d80667c5f2675ecbcc4211725c424cff3f8941890b948e6",
+      "parent_predicates_sha256": "56a3b4ae43f29d6993b9f79d2d5aae15d759f295326ba156951d1a40ffd8fc7c",
+      "predicates_sha256": "0c13ec6de67be17a8fa8351369867147e43e8c213816cc1dbab36bf53686ca33",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S17",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "На титуле указана Часть I. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-029",
+      "parent_case_sha256": "a94b10b260c68d0e6574d2937a7ccba2ffe82c5b6f3b6006bbb9dc5ebef06f59",
+      "case_sha256": "8cbda7b69db7628d8debbdaedbd7c0f72faf64f5eb0fe05ac1e236b754e447a4",
+      "parent_question_sha256": "dfb87a46e7d68eb2a1bd5e24443bb127d1cabc17d645fbc3b621f2ec97d5aae1",
+      "question_sha256": "dfb87a46e7d68eb2a1bd5e24443bb127d1cabc17d645fbc3b621f2ec97d5aae1",
+      "parent_predicates_sha256": "557376ab857a95d525438743b35eb86844438132b471000026877958cc1e177c",
+      "predicates_sha256": "bf708bc033633270a7810f235c50d35b1ec7c59a2572209b5e71ed65f85e94ea",
+      "grounding_status": "supported",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S10",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Пособие предназначено для учителя. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    },
+    {
+      "id": "RAG-030",
+      "parent_case_sha256": "4eaa05c6e93ffd457e091dc7e1f697c60f3d470de2958c234059115a71b6a8e1",
+      "case_sha256": "1121d6d5a80afcde940b98cb1b7376d28579f5afa96e494e171d1d87453b022f",
+      "parent_question_sha256": "c59e6e1baa08ac999001fef1aaf3d4e357d66129b0c7279614bb8a90a7f1703b",
+      "question_sha256": "c59e6e1baa08ac999001fef1aaf3d4e357d66129b0c7279614bb8a90a7f1703b",
+      "parent_predicates_sha256": "bf8ade5ec21cf473293ddf723615907f1a97f8faacc9f9de9702ea506638fadb",
+      "predicates_sha256": "2bf7569d353ba451815608a344902effc01f624fcdcf2c3e6f91e98091dcd115",
+      "grounding_status": "unknown",
+      "review_status": "pending",
+      "reviewer": null,
+      "evidence": [
+        {
+          "source_id": "S05",
+          "physical_page": 1,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S05",
+          "physical_page": 4,
+          "line_range": null,
+          "printed_page": null
+        },
+        {
+          "source_id": "S05",
+          "physical_page": 132,
+          "line_range": null,
+          "printed_page": null
+        }
+      ],
+      "rationale": "Класс1 не установлен по просмотренным страницам. Обложка, обращение и выходные данные не содержат явного номера класса. No approved grade fact is asserted; original question and unresolved legacy predicate retained, denominator remains thirty. Prepared references are operator claims. Independent release source review remains pending; this is not a whole-answer verdict."
+    }
+  ],
+  "ordered_case_ids": [
+    "RAG-001",
+    "RAG-002",
+    "RAG-003",
+    "RAG-004",
+    "RAG-005",
+    "RAG-006",
+    "RAG-007",
+    "RAG-008",
+    "RAG-009",
+    "RAG-010",
+    "RAG-011",
+    "RAG-012",
+    "RAG-013",
+    "RAG-014",
+    "RAG-015",
+    "RAG-016",
+    "RAG-017",
+    "RAG-018",
+    "RAG-019",
+    "RAG-020",
+    "RAG-021",
+    "RAG-022",
+    "RAG-023",
+    "RAG-024",
+    "RAG-025",
+    "RAG-026",
+    "RAG-027",
+    "RAG-028",
+    "RAG-029",
+    "RAG-030"
+  ],
+  "status": "provisional",
+  "approval": {
+    "kind": "operator_declared",
+    "reviewer": null
+  },
+  "thresholds": {
+    "strict": 1.0,
+    "loose": 1.0,
+    "hit_ratio": 1.0
+  },
+  "review_artifacts": {
+    "root-review.md": "97a63c94c9278b2950ab6df69ae3d0d5749b62bf39496fc580474336bbae0222",
+    "packet-integrity-audit.json": "59d3a5b9f99220ecce2953e27fed36ccd7716209da6ddfe9c0d15968fda100cb"
+  }
+}

@@ -1,15 +1,24 @@
+import codecs
+import hashlib
 import json
 import logging
 import os
 import re
+import stat
+import subprocess
+import sys
+import tempfile
 import threading
 import importlib
 import time
-from collections import defaultdict
-from pathlib import Path
+import uuid
+from array import array
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from itertools import islice
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List
 
-import gradio as gr
 import requests
 from langchain_community.document_loaders import (
     Docx2txtLoader,
@@ -18,23 +27,41 @@ from langchain_community.document_loaders import (
 )
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
-from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_core.embeddings import Embeddings
 from langchain_core.documents import Document
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
-from ui import create_interface as ui_create_interface  # type: ignore
+from localrag.adapters.model_api import AnswerAPI, EmbeddingAPI
+from localrag.adapters.ollama import (
+    OllamaBackend,
+    build_ollama_generate_payload as build_ollama_generate_payload,
+    should_disable_thinking as should_disable_thinking,
+)
+from localrag.domain.errors import AnswerProviderError, IndexNotReady, ServiceError
+from localrag.domain.models import AnswerResult, ContextPreview
+from localrag.runtime.execution import query_timings, remaining_query_time
+from localrag.runtime.settings import ModelAPI, allowed_models_from_env
+from localrag.services.sources import (
+    CorpusStore, SourceChanged, corpus_relative_path, relative_source, source_label, source_refs, source_version,
+)
+from localrag.runtime.query_evidence import capture_result, finish_result, unavailable, validate_budget
 
 
 # -------------------- Paths / Config --------------------
 BASE_DIR = Path(__file__).resolve().parent
-DOCS_PATH_RAW = os.environ.get("DOCS_PATH") or os.environ.get("PDF_PATH") or "./files"
+SERVER_MODE = os.environ.get("LOCALRAG_MODE", "web") in {"server", "api-only"}
+DOCS_PATH_RAW = os.environ.get("LOCALRAG_DOCS_ROOT") or os.environ.get("DOCS_PATH") or os.environ.get("PDF_PATH") or "./files"
 INDEX_PATH = Path(os.environ.get("INDEX_PATH", "./vectorstore")).resolve()
 HOST_DOCS_PATH_RAW = os.environ.get("HOST_DOCS_PATH") or ""
 HOST_FS_ROOT = os.environ.get("HOST_FS_ROOT", "C:/").strip().replace("\\", "/")
 HOST_FS_MOUNT = Path(os.environ.get("HOST_FS_MOUNT", "/hostfs/c")).resolve()
 APP_STATE_FILE = INDEX_PATH / "app_state.json"
 INDEX_METADATA_FILE = INDEX_PATH / "index.meta.json"
+INDEX_PAYLOAD_FILES = ("index.faiss", "index.pkl")
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
+answer_api = ModelAPI.from_env("answer")
+embedding_api = ModelAPI.from_env("embedding")
+model_backend = AnswerAPI(answer_api) if answer_api else OllamaBackend(OLLAMA_BASE_URL, requests)
 DEFAULT_LLM_MODEL = "qwen3.5:9b"
 DEFAULT_EMBED_MODEL = "intfloat/multilingual-e5-large"
 EMBEDDING_ADAPTER_VERSION = 2
@@ -45,14 +72,18 @@ LLM_MODEL_NAME = (
     or os.environ.get("MODEL_NAME")
     or DEFAULT_LLM_MODEL
 )
-MODEL_NAME = os.environ.get("MODEL_NAME") or LLM_MODEL_NAME
+MODEL_NAME = LLM_MODEL_NAME if answer_api else os.environ.get("MODEL_NAME") or LLM_MODEL_NAME
 DEFAULT_MODEL = LLM_MODEL_NAME
+# Server applies its live admin policy after fetching the provider catalogue.
+WEB_API_MODELS = allowed_models_from_env(DEFAULT_MODEL) if answer_api and not SERVER_MODE else None
 MODEL_PREFERENCE_ORDER = [
     LLM_MODEL_NAME,
     DEFAULT_LLM_MODEL,
     "qwen3.5:4b",
     "gemma4:12b",
     "granite4.2:8b",
+    "qwen3.8:27b",
+    "qwen4:35b-a3b",
     "qwen3.6:27b",
     "qwen3:14b",
     "gemma3:12b",
@@ -68,9 +99,9 @@ EMBED_MODEL_NAME = (
     or DEFAULT_EMBED_MODEL
 )
 
+PDF_OCR = os.environ.get("LOCALRAG_PDF_OCR", "0") == "1"
 DEFAULT_TOP_K = int(os.environ.get("TOP_K", "8"))
 MAX_CONTEXT_DISPLAY_CHARS = int(os.environ.get("MAX_CONTEXT_DISPLAY_CHARS", "2000"))
-NON_THINKING_MODEL_PREFIXES = ("qwen3", "gemma4", "granite4.2")
 MIN_VECTOR_CANDIDATES = int(os.environ.get("MIN_VECTOR_CANDIDATES", "40"))
 MAX_VECTOR_CANDIDATES = int(os.environ.get("MAX_VECTOR_CANDIDATES", "120"))
 MIN_LEXICAL_TERM_LEN = int(os.environ.get("MIN_LEXICAL_TERM_LEN", "2"))
@@ -83,6 +114,10 @@ QUERY_TOKEN_RE = re.compile(
     r"\u0400-\u04ff"
     r"\u0590-\u05ff"
     r"\u4e00-\u9fff]+"
+)
+PDF_DATE_TIME_FIELD_RE = re.compile(
+    r"(?P<label>[^\W\d_]{3,}(?: [^\W\d_]+)*)(?: ?[:：–—-] ?| )"
+    r"(?:(?:[01]?\d|2[0-3]):[0-5]\d|\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2})\.?"
 )
 QUERY_STOPWORDS = {
     "a",
@@ -166,17 +201,6 @@ SOURCE_MATCH_STOPWORDS = QUERY_STOPWORDS | {
     "школа",
     "школы",
 }
-SOURCE_FOCUS_STOPWORDS = SOURCE_MATCH_STOPWORDS | {
-    "??????",
-    "?????",
-    "??????",
-    "?????",
-    "????",
-    "????????????",
-    "????????????",
-    "?????",
-    "????????",
-}
 QUOTED_SPAN_RE = re.compile(r"[«\"](?P<value>[^«»\"]{2,160})[»\"]")
 SOURCE_HEADER_YEAR_RE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\b")
 SOURCE_HEADER_CLASS_RE = re.compile(r"\b(\d+)\s*класс\b", re.IGNORECASE)
@@ -228,16 +252,20 @@ def observe_ollama_request(
     *,
     model_name: str = "",
     error_type: str = "",
+    generation_phase: str | None = None,
+    usage: dict[str, int] | None = None,
 ) -> None:
     if _ollama_request_observer is None:
         return
     try:
+        generation = {"generation_phase": generation_phase, "usage": usage} if generation_phase else {}
         _ollama_request_observer(
             endpoint,
             outcome,
             duration_seconds,
             model_name=model_name,
             error_type=error_type,
+            **generation,
         )
     except Exception:
         return
@@ -277,54 +305,111 @@ def _display_host_path(value: str) -> str:
     return f"{windows_match.group(1).upper()}:\\"
 
 
+def _host_path(value: str):
+    return PureWindowsPath(value) if PureWindowsPath(value).drive else PurePosixPath(value)
+
+
 def resolve_docs_paths(raw_value: str | None = None) -> tuple[Path, str]:
     candidate = _normalize_host_path(raw_value or HOST_DOCS_PATH_RAW or DOCS_PATH_RAW)
-    windows_match = re.match(r"^([A-Za-z]):/(.*)$", candidate)
-    if windows_match and HOST_FS_ROOT:
-        configured_root = _normalize_host_path(HOST_FS_ROOT).rstrip("/")
-        candidate_root = f"{windows_match.group(1).upper()}:"
-        if configured_root.upper().startswith(candidate_root) and HOST_FS_MOUNT.exists():
-            remainder = [part for part in windows_match.group(2).split("/") if part]
-            container_path = HOST_FS_MOUNT.joinpath(*remainder)
-            return container_path.resolve(), _display_host_path(candidate)
+    if HOST_FS_ROOT and HOST_FS_MOUNT.is_dir():
+        # The mount may start at a folder, a whole drive or a POSIX path.
+        # Interpret the host path even when the caller runs in a Linux container.
+        root = _host_path(HOST_FS_ROOT)
+        path = _host_path(candidate)
+        if root.is_absolute() and path.is_relative_to(root):
+            resolved = HOST_FS_MOUNT.joinpath(*path.relative_to(root).parts).resolve()
+        else:
+            # Existing installations may use the internal path explicitly.
+            resolved = Path(candidate).expanduser().resolve()
+        if not resolved.is_relative_to(HOST_FS_MOUNT):
+            raise ValueError("Select a folder inside the mounted directory.")
+        return resolved, _display_host_path(candidate)
     return Path(candidate).expanduser().resolve(), _display_host_path(candidate)
 
 
 def load_runtime_state() -> Dict[str, Any]:
-    if not APP_STATE_FILE.exists():
-        return {}
     try:
         data = json.loads(APP_STATE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        logging.warning("Failed to read runtime state from %s", APP_STATE_FILE)
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except Exception:
+        logging.warning("Failed to read runtime state")
+        return {}
+    if not isinstance(data, dict):
+        logging.warning("Failed to read runtime state")
+        return {}
+    prepared = data.get("prepared_embedding_models", [])
+    if not isinstance(prepared, list) or not all(isinstance(item, str) for item in prepared):
+        logging.warning("Invalid prepared model list in runtime state")
+        data.pop("prepared_embedding_models", None)
+    # Keep diagnostics for an existing file, but only Web owns these preferences.
+    return {} if SERVER_MODE else data
+
+
+def _web_folder_scope() -> str:
+    """Only reuse a Web folder selected for the same destinations and document settings."""
+    if SERVER_MODE or not (answer_api or embedding_api):
+        return ""
+    settings = (
+        answer_api.base_url if answer_api else "",
+        embedding_api.base_url if embedding_api else "",
+        HOST_DOCS_PATH_RAW, DOCS_PATH_RAW, HOST_FS_ROOT, str(HOST_FS_MOUNT),
+    )
+    return hashlib.sha256(json.dumps(settings).encode()).hexdigest()
 
 
 def save_runtime_state() -> None:
+    if SERVER_MODE:
+        return
     APP_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "docs_path_display": _current_docs_path_display,
-        "embedding_model": _current_embed_model_name,
+        # Do not replace a saved local preference with the operator's remote ID.
+        "embedding_model": _initial_state.get("embedding_model") if embedding_api else _current_embed_model_name,
         "embedding_adapter_version": EMBEDDING_ADAPTER_VERSION,
         "prepared_embedding_models": sorted(_prepared_embedding_models),
     }
+    if _folder_scope:
+        # Keep the original local selection for when the operator disables APIs.
+        payload["docs_path_display"] = _initial_state.get("docs_path_display")
+        payload["model_api_folder"] = {"scope": _folder_scope, "path": _current_docs_path_display}
     APP_STATE_FILE.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
-_initial_state = load_runtime_state()
-_initial_docs_value = str(
-    _initial_state.get("docs_path_display") or HOST_DOCS_PATH_RAW or DOCS_PATH_RAW
+# Configure the file before a malformed state can make logging.warning()
+# install the default stderr handler and suppress later INFO events.
+logging.basicConfig(
+    filename=str(BASE_DIR / "localrag.log"),
+    encoding="utf-8",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
 )
-DOCS_PATH, DOCS_PATH_DISPLAY = resolve_docs_paths(_initial_docs_value)
-_current_embed_model_name = str(_initial_state.get("embedding_model") or EMBED_MODEL_NAME).strip()
+
+_initial_state = load_runtime_state()
+_folder_scope = _web_folder_scope()
+if SERVER_MODE:
+    DOCS_PATH = Path(DOCS_PATH_RAW).resolve()
+    DOCS_PATH_DISPLAY = str(DOCS_PATH)
+else:
+    _saved_folder = _initial_state.get("docs_path_display")
+    if _folder_scope:
+        _selection = _initial_state.get("model_api_folder")
+        _saved_folder = (_selection.get("path") if isinstance(_selection, dict)
+                         and _selection.get("scope") == _folder_scope else None)
+    try:
+        DOCS_PATH, DOCS_PATH_DISPLAY = resolve_docs_paths(_saved_folder)
+    except ValueError:
+        # A saved folder can cease to be mounted after a Compose change.
+        if not _saved_folder:
+            raise
+        DOCS_PATH, DOCS_PATH_DISPLAY = resolve_docs_paths()
+_current_embed_model_name = str(EMBED_MODEL_NAME if SERVER_MODE or embedding_api else
+                              (_initial_state.get("embedding_model") or EMBED_MODEL_NAME)).strip()
 _prepared_embedding_models = {
-    str(item).strip()
-    for item in (_initial_state.get("prepared_embedding_models") or [])
-    if str(item).strip()
+    item.strip() for item in _initial_state.get("prepared_embedding_models", []) if item.strip()
 }
 _current_docs_path = DOCS_PATH
 _current_docs_path_display = DOCS_PATH_DISPLAY
@@ -374,6 +459,9 @@ def get_embedding_runtime_info() -> Dict[str, object]:
         "model_device": "",
         "adapter_version": EMBEDDING_ADAPTER_VERSION,
     }
+    if embedding_api:
+        info["device"] = "api"
+        return info
     try:
         import torch
 
@@ -428,7 +516,7 @@ def get_loaded_embedding_device() -> str:
 
 
 def clear_persisted_index() -> None:
-    for filename in ("index.faiss", "index.pkl", INDEX_METADATA_FILE.name):
+    for filename in (*INDEX_PAYLOAD_FILES, INDEX_METADATA_FILE.name):
         target = INDEX_PATH / filename
         try:
             target.unlink()
@@ -504,6 +592,8 @@ def is_embedding_model_available_locally(raw_value: str) -> bool:
 
 
 def list_available_embedding_models() -> list[dict[str, str]]:
+    if embedding_api:
+        return [{"name": get_embedding_model_name(), "source": "api", "path": ""}]
     names = set(_prepared_embedding_models)
     names.update(_scan_cached_embedding_models())
 
@@ -549,42 +639,136 @@ def get_embedding_client_options(model_name: str, device: str) -> Dict[str, Any]
     }
 
 
-def _build_embeddings_client(model_name: str) -> HuggingFaceEmbeddings:
+def _build_embeddings_client(model_name: str) -> Embeddings:
     import torch
+    from langchain_huggingface import HuggingFaceEmbeddings
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     return HuggingFaceEmbeddings(**get_embedding_client_options(model_name, device))
 
 
 def get_embedding_index_metadata() -> Dict[str, Any]:
-    return {
+    metadata = {
         "embedding_model": get_embedding_model_name(),
         "embedding_adapter_version": EMBEDDING_ADAPTER_VERSION,
+        "docs_root": str(get_docs_path().resolve()),
     }
+    if PDF_OCR:
+        metadata["pdf_ocr"] = "tesseract-rus+eng-v1"
+    if embedding_api:
+        # Keep the existing local snapshot identity. Changing a key alone does
+        # not change the embedding space. Never store the URL in the index.
+        endpoint = hashlib.sha256(embedding_api.base_url.encode()).hexdigest()
+        metadata["embedding_adapter_version"] = "openai-v1:" + endpoint
+    # Different host folders can share the same in-container path. The bind
+    # identifies that folder, without tying the search index to the answer API.
+    bind = os.environ.get("LOCALRAG_CORPUS_BIND") if SERVER_MODE else None
+    if not SERVER_MODE and HOST_FS_ROOT and get_docs_path().is_relative_to(HOST_FS_MOUNT):
+        bind = HOST_FS_ROOT
+    if bind:
+        metadata["corpus_bind_sha256"] = hashlib.sha256(str(PurePosixPath(bind)).encode()).hexdigest()
+    return metadata
 
 
-def write_embedding_index_metadata() -> None:
-    INDEX_PATH.mkdir(parents=True, exist_ok=True)
-    INDEX_METADATA_FILE.write_text(
-        json.dumps(get_embedding_index_metadata(), ensure_ascii=False, indent=2) + "\n",
+def _index_snapshot_sha256(directory: Path, metadata: dict) -> str:
+    # Detect accidental mixed restores in trusted storage. Never take paths from metadata.
+    fields = ("index_revision", "docs_root", "embedding_model", "embedding_adapter_version")
+    identity = {key: metadata[key] for key in fields}
+    for key in ("corpus_bind_sha256", "pdf_ocr"):
+        if key in metadata:
+            identity[key] = metadata[key]
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode())
+    for name in INDEX_PAYLOAD_FILES:
+        path = directory / name
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            raise OSError("Expected a nonempty index file")
+        payload = hashlib.sha256()
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                payload.update(chunk)
+        digest.update(payload.digest())
+    return digest.hexdigest()
+
+
+def write_embedding_index_metadata(index_revision: str | None = None, *, directory: Path | None = None) -> None:
+    destination = INDEX_METADATA_FILE if directory is None else directory / INDEX_METADATA_FILE.name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    metadata = {**get_embedding_index_metadata(), "index_revision": index_revision or f"idx_{uuid.uuid4().hex}"}
+    if SERVER_MODE:
+        metadata["index_snapshot_sha256"] = _index_snapshot_sha256(destination.parent, metadata)
+    destination.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
-def persisted_index_matches_embedding_config() -> bool:
-    if not INDEX_METADATA_FILE.exists():
-        return False
+class _IndexSourceError(ValueError):
+    """Source validation failed before the live index was touched."""
+
+
+def _require_corpus_entry(root: str | Path) -> None:
+    # A missing NAS mount may leave a readable but empty mount point.
+    with os.scandir(root) as entries:
+        if next(entries, None) is None:
+            raise ValueError("Empty document directory")
+
+
+def _persist_vectorstore(store: FAISS, expected_sources: set[str]) -> None:
+    INDEX_PATH.mkdir(parents=True, exist_ok=True)
+    if not SERVER_MODE:
+        INDEX_METADATA_FILE.unlink(missing_ok=True)
+        store.save_local(str(INDEX_PATH))
+        write_embedding_index_metadata(store._localrag_revision)
+        return
+
+    # Prepare on the same filesystem. Only the last replacement authorizes reload.
+    with tempfile.TemporaryDirectory(dir=INDEX_PATH, prefix=".rebuild-", ignore_cleanup_errors=True) as tmp:
+        stage = Path(tmp)
+        store.save_local(str(stage))
+        write_embedding_index_metadata(store._localrag_revision, directory=stage)
+        # Embedding and saving can take a long time. Apply the reload checks
+        # to the finished store while the previous revision is still intact.
+        try:
+            _require_corpus_entry(get_docs_path().resolve())
+            sources = _sources_from_vectordb(store)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise _IndexSourceError("Cannot verify index sources") from exc
+        if not sources or sources != expected_sources:
+            raise _IndexSourceError("Index sources changed during rebuild")
+        INDEX_METADATA_FILE.unlink(missing_ok=True)
+        for name in INDEX_PAYLOAD_FILES:
+            (stage / name).replace(INDEX_PATH / name)
+        (stage / INDEX_METADATA_FILE.name).replace(INDEX_METADATA_FILE)
+
+
+def _matching_index_metadata() -> dict | None:
     try:
         metadata = json.loads(INDEX_METADATA_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
     except Exception:
-        logging.warning("Failed to read vector index metadata from %s", INDEX_METADATA_FILE)
-        return False
-    return metadata == get_embedding_index_metadata()
+        logging.warning("Failed to read vector index metadata")
+        return None
+    if not isinstance(metadata, dict):
+        return None
+    expected = get_embedding_index_metadata()
+    if any(key in metadata and key not in expected for key in ("corpus_bind_sha256", "pdf_ocr")):
+        return None
+    if any(metadata.get(key) != value for key, value in expected.items()):
+        return None
+    return metadata
+
+
+def persisted_index_matches_embedding_config() -> bool:
+    return _matching_index_metadata() is not None
 
 
 def prepare_embedding_model_artifact(raw_value: str) -> dict[str, object]:
     global _cached_embeddings
 
+    if embedding_api:
+        raise ValueError("API models cannot be downloaded.")
     model_name = normalize_embedding_model_name(raw_value)
     if not model_name:
         raise ValueError("Embedding model name is required.")
@@ -607,9 +791,17 @@ def prepare_embedding_model_artifact(raw_value: str) -> dict[str, object]:
 def set_docs_path(raw_value: str) -> str:
     global _current_docs_path, _current_docs_path_display, vectordb, indexed_file_count, needs_reindex
 
+    if SERVER_MODE:
+        raise ValueError("Server corpus is configured by the operator.")
     new_path, new_display = resolve_docs_paths(raw_value)
-    new_path.mkdir(parents=True, exist_ok=True)
-    clear_persisted_index()
+    # A folder selection must never create a mistyped path or discard a good
+    # index when the directory is missing or unreadable. Empty folders are valid.
+    with os.scandir(new_path) as entries:
+        next(entries, None)
+    # A failed API call must allow a return to the previous folder. Snapshot
+    # metadata checks the root before reading any vectors from disk.
+    if not embedding_api:
+        clear_persisted_index()
     _doc_feature_cache.clear()
     with index_lock:
         _current_docs_path = new_path
@@ -631,6 +823,8 @@ def set_embedding_model(raw_value: str) -> str:
         raise ValueError("Embedding model name is required.")
     if model_name == _current_embed_model_name:
         return model_name
+    if embedding_api:
+        raise ValueError("The embedding model is configured by the operator.")
 
     clear_persisted_index()
     clear_cached_embeddings()
@@ -654,18 +848,21 @@ def _container_path_to_display(path: Path) -> str:
     except ValueError:
         return str(resolved)
     root_display = _display_host_path(HOST_FS_ROOT)
-    if not relative.parts:
+    host = _host_path(root_display)
+    if not relative.parts and host.is_absolute():
         return root_display
-    suffix = "\\".join(relative.parts)
-    if root_display.endswith("\\"):
-        return f"{root_display}{suffix}"
-    return f"{root_display}\\{suffix}"
+    return str(host.joinpath(*relative.parts)) if host.is_absolute() else str(resolved)
 
 
 def list_browsable_directories(raw_value: str | None = None) -> Dict[str, object]:
-    root_path, root_display = resolve_docs_paths(HOST_FS_ROOT or DOCS_PATH_RAW)
-    root_path = root_path.resolve()
-    requested_path, requested_display = resolve_docs_paths(raw_value or root_display)
+    if HOST_FS_ROOT and HOST_FS_MOUNT.is_dir():
+        root_path, root_display = HOST_FS_MOUNT, _container_path_to_display(HOST_FS_MOUNT)
+    else:
+        root_path, root_display = resolve_docs_paths(HOST_FS_ROOT or DOCS_PATH_RAW)
+    try:
+        requested_path, requested_display = resolve_docs_paths(raw_value or root_display)
+    except ValueError:
+        requested_path, requested_display = root_path, root_display
     candidate = requested_path.resolve()
 
     try:
@@ -742,14 +939,9 @@ def get_index_status_meta() -> tuple[str, Dict[str, str]]:
 
 
 # -------------------- Setup --------------------
-get_docs_path().mkdir(parents=True, exist_ok=True)
+if not SERVER_MODE:
+    get_docs_path().mkdir(parents=True, exist_ok=True)
 INDEX_PATH.mkdir(parents=True, exist_ok=True)
-
-logging.basicConfig(
-    filename=str(BASE_DIR / "localrag.log"),
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s",
-)
 
 index_lock = threading.Lock()
 embeddings_lock = threading.Lock()
@@ -759,10 +951,18 @@ pending_changes: List[str] = []
 _cached_embeddings = None
 vectordb: FAISS | None = None
 indexed_file_count = 0
-_doc_feature_cache: Dict[str, Dict[str, object]] = {}
+DocumentKey = tuple[str, int | None, bool, str]
+_doc_feature_cache: Dict[DocumentKey, Dict[str, object]] = {}
 
 
-def _normalize_source_path(value) -> str | None:
+def _normalize_source_path(value, *, root: Path | None = None, expected_version=None) -> str | None:
+    if root is not None:
+        # Check the original components before resolving loader or snapshot paths.
+        try:
+            return corpus_relative_path(value, root, strict_io=True, require_file=True,
+                                        expected_version=expected_version)
+        except SourceChanged as exc:
+            raise _IndexSourceError("Indexed document has changed") from exc
     if not value:
         return None
     try:
@@ -777,15 +977,37 @@ def _normalize_source_path(value) -> str | None:
                 return None
 
 
-def _count_sources_from_vectordb(store: FAISS | None) -> int:
-    if store is None:
-        return 0
+def _require_current_sources() -> bool:
+    # A previous Web index can predate the decision to send data to a provider.
+    return SERVER_MODE or answer_api is not None or embedding_api is not None
+
+
+def _indexed_sources(documents):
+    # Share a check across chunks only within this pass. Retrieval rechecks paths.
+    root = get_docs_path().resolve() if _require_current_sources() else None
+    paths = {}
+    for document in documents:
+        metadata = getattr(document, "metadata", None)
+        source = metadata.get("source") if isinstance(metadata, dict) else None
+        version = metadata.get("_source_version") if isinstance(metadata, dict) else None
+        if type(source) is str:
+            if source not in paths:
+                paths[source] = _normalize_source_path(source, root=root, expected_version=version)
+            normalized = paths[source]
+        else:
+            normalized = _normalize_source_path(source, root=root, expected_version=version)
+        if root is not None and normalized and version is None:
+            raise _IndexSourceError("Missing document version in index")
+        yield document, normalized or ""
+
+
+def _sources_from_vectordb(store: FAISS | None) -> set[str]:
     docstore = getattr(store, "docstore", None)
     if docstore is None:
-        return 0
+        return set()
     documents = []
     if hasattr(docstore, "_dict"):
-        documents = list(docstore._dict.values())
+        documents = docstore._dict.values()
     else:
         index_map = getattr(store, "index_to_docstore_id", {})
         if isinstance(index_map, dict):
@@ -801,91 +1023,95 @@ def _count_sources_from_vectordb(store: FAISS | None) -> int:
                 continue
             if document is not None:
                 documents.append(document)
-    sources = set()
-    for document in documents:
-        metadata = getattr(document, "metadata", {}) or {}
-        if not isinstance(metadata, dict):
-            continue
-        source = metadata.get("source")
-        normalized = _normalize_source_path(source)
-        if normalized:
-            sources.add(normalized)
-    return len(sources)
+    sources = {source for _, source in _indexed_sources(documents)}
+    if _require_current_sources() and "" in sources:
+        # Dropping only the name would leave its vectors in the loaded index.
+        raise ValueError("Invalid source in index")
+    sources.discard("")
+    return sources
 
 
-def _document_cache_key(document) -> str:
+def _document_cache_key(document) -> DocumentKey:
     metadata = getattr(document, "metadata", {}) or {}
     source = str(metadata.get("source") or "")
     page = metadata.get("page")
-    return f"{source}|{page}|{str(document.page_content or '')[:160]}"
+    # Keep the original text reference. Different passages can have long
+    # identical headings, including every chunk of a non-paginated source.
+    return (source, page if type(page) is int else None,
+            bool(metadata.get("synthetic_source_header")), str(document.page_content or ""))
 
 
-def _document_source_key(document) -> str:
+def _document_source_key(document) -> tuple[str, int | None]:
+    # The splitter copies these fields from its input. Comparing them needs no I/O.
     metadata = getattr(document, "metadata", {}) or {}
-    source = _normalize_source_path(metadata.get("source")) or str(metadata.get("source") or "")
-    page = metadata.get("page")
-    return f"{source}|{page}"
-
-
-def _count_lines_in_text(text: str) -> int:
-    if not text:
-        return 1
-    return text.count("\n") + 1
-
-
-def _compute_line_range(source_text: str, start_index: int, chunk_text: str) -> tuple[int, int]:
-    safe_source = str(source_text or "")
-    safe_chunk = str(chunk_text or "")
-    safe_start = max(0, min(int(start_index or 0), len(safe_source)))
-    safe_end = min(len(safe_source), safe_start + len(safe_chunk))
-    line_start = safe_source.count("\n", 0, safe_start) + 1
-    line_end = safe_source.count("\n", 0, safe_end) + 1
-    return line_start, max(line_start, line_end)
+    return str(metadata.get("source") or ""), metadata.get("page")
 
 
 def annotate_document_line_ranges(source_docs: List[object], split_docs: List[object]) -> None:
-    source_texts = {
-        _document_source_key(document): str(document.page_content or "")
-        for document in source_docs
-    }
+    """Map exact split offsets to one-based, inclusive source lines."""
+    by_page = defaultdict(list)
     for document in split_docs:
-        metadata = getattr(document, "metadata", {}) or {}
-        source_text = source_texts.get(_document_source_key(document))
-        if source_text is None:
+        metadata = document.metadata
+        metadata.pop("line_start", None)
+        metadata.pop("line_end", None)
+        if not metadata.get("synthetic_source_header"):
+            by_page[_document_source_key(document)].append(document)
+
+    for source in source_docs:
+        # A filename header can have the same source and page as the PDF cover.
+        metadata = getattr(source, "metadata", {}) or {}
+        if metadata.get("synthetic_source_header"):
             continue
-        start_index = metadata.get("start_index")
-        if isinstance(start_index, int):
-            line_start, line_end = _compute_line_range(
-                source_text, start_index, str(document.page_content or "")
-            )
+        chunks = by_page.pop(_document_source_key(source), None)
+        if not chunks:
+            continue
+        text = source.page_content
+        # Preserve offsets in the original text, including both characters of CRLF.
+        # Build one compact lookup per page instead of rescanning every prefix.
+        breaks = array("Q", (m.end() for m in re.finditer(r"\r\n?|\n", text)))
+        for chunk in chunks:
+            start = chunk.metadata.get("start_index")
+            passage = chunk.page_content
+            if type(start) is not int or start < 0 or not passage or not text.startswith(passage, start):
+                continue
+            chunk.metadata["line_start"] = 1 + bisect_right(breaks, start)
+            chunk.metadata["line_end"] = 1 + bisect_right(breaks, start + len(passage) - 1)
+
+
+def _source_location_parts(metadata):
+    if metadata.get("synthetic_source_header"):
+        return ["filename metadata"]
+    parts = []
+    page = metadata.get("page")
+    if type(page) is int and page >= 0:
+        parts.append(f"page {page + 1}")
+    line_start = metadata.get("line_start")
+    line_end = metadata.get("line_end")
+    if type(line_start) is int and type(line_end) is int and 1 <= line_start <= line_end:
+        if line_start == line_end:
+            parts.append(f"line {line_start}")
         else:
-            line_start, line_end = 1, _count_lines_in_text(str(document.page_content or ""))
-        metadata["line_start"] = line_start
-        metadata["line_end"] = line_end
+            parts.append(f"lines {line_start}-{line_end}")
+    return parts
 
 
-def format_document_source_label(document) -> str:
+def format_document_source_label(document, *, root: Path | None = None, source_file: str | None = None) -> str:
     metadata = getattr(document, "metadata", {}) or {}
     source = str(metadata.get("source") or "")
-    if source:
+    if source_file is not None:
+        source_display = source_file
+    elif source:
         try:
-            source_display = _container_path_to_display(Path(source))
+            path = Path(source)
+            if not path.is_absolute():
+                path = (root if root is not None else get_docs_path()) / path
+            source_display = _container_path_to_display(path)
         except Exception:
             source_display = source
     else:
         source_display = "[unknown source]"
 
-    parts = [source_display]
-    page = metadata.get("page")
-    if isinstance(page, int):
-        parts.append(f"page {page + 1}")
-    line_start = metadata.get("line_start")
-    line_end = metadata.get("line_end")
-    if isinstance(line_start, int) and isinstance(line_end, int):
-        if line_start == line_end:
-            parts.append(f"line {line_start}")
-        else:
-            parts.append(f"lines {line_start}-{line_end}")
+    parts = [source_display, *_source_location_parts(metadata)]
     return "[" + " | ".join(parts) + "]"
 
 
@@ -952,62 +1178,45 @@ def normalize_match_text(text: str) -> str:
     return " ".join(token for token in normalized_tokens if token)
 
 
-def extract_query_terms(text: str) -> List[str]:
-    terms: List[str] = []
+def _extract_terms(text: str, stopwords: set[str], *, min_length: int, min_digits: int) -> List[str]:
+    terms: dict[str, None] = {}
     for token in QUERY_TOKEN_RE.findall(str(text or "").lower()):
+        # Check the word as written before stemming (когда -> когд), and
+        # still exclude inflected words whose stem is listed (автору -> автор).
+        if token in stopwords:
+            continue
         normalized = normalize_match_token(token)
-        if len(normalized) < MIN_LEXICAL_TERM_LEN:
+        if normalized in stopwords:
             continue
-        if normalized in QUERY_STOPWORDS:
-            continue
-        if normalized not in terms:
-            terms.append(normalized)
-    return terms
+        if len(normalized) >= (min_digits if normalized.isdigit() else min_length):
+            terms[normalized] = None
+    return list(terms)
+
+
+def extract_query_terms(text: str) -> List[str]:
+    return _extract_terms(text, QUERY_STOPWORDS, min_length=MIN_LEXICAL_TERM_LEN,
+                          min_digits=MIN_LEXICAL_TERM_LEN)
 
 
 def extract_source_match_terms(text: str) -> List[str]:
-    terms: List[str] = []
-    for token in QUERY_TOKEN_RE.findall(str(text or "").lower()):
-        normalized = normalize_match_token(token)
-        if not normalized:
-            continue
-        if normalized in SOURCE_MATCH_STOPWORDS:
-            continue
-        if normalized.isdigit() and len(normalized) < 4:
-            continue
-        if len(normalized) < 3 and not normalized.isdigit():
-            continue
-        if normalized not in terms:
-            terms.append(normalized)
-    return terms
+    return _extract_terms(text, SOURCE_MATCH_STOPWORDS, min_length=3, min_digits=4)
 
 
-def extract_quoted_query_phrases(text: str) -> List[str]:
-    phrases: List[str] = []
+def _quoted_query(text: str) -> tuple[list[str], dict[str, str]]:
+    phrases = {}
+    files = {}
     for match in QUOTED_SPAN_RE.finditer(str(text or "")):
-        normalized = normalize_match_text(match.group("value"))
-        if len(normalized) < 5:
-            continue
-        if normalized not in phrases:
-            phrases.append(normalized)
-    return phrases
+        value = match.group("value").strip()
+        normalized = normalize_match_text(value)
+        if value.lower().endswith(tuple(SUPPORTED_EXTENSIONS)):
+            files[value] = normalized
+        elif len(normalized) >= 2:
+            phrases[normalized] = None
+    return sorted(phrases, key=len, reverse=True), files
 
 
 def extract_source_focus_terms(text: str) -> List[str]:
-    terms: List[str] = []
-    for token in QUERY_TOKEN_RE.findall(str(text or "").lower()):
-        normalized = normalize_match_token(token)
-        if not normalized:
-            continue
-        if normalized in SOURCE_FOCUS_STOPWORDS:
-            continue
-        if normalized.isdigit() and len(normalized) < 2:
-            continue
-        if len(normalized) < 4 and not normalized.isdigit():
-            continue
-        if normalized not in terms:
-            terms.append(normalized)
-    return terms
+    return _extract_terms(text, SOURCE_MATCH_STOPWORDS, min_length=4, min_digits=2)
 
 
 def extract_year_terms(text: str) -> List[str]:
@@ -1120,7 +1329,14 @@ def is_low_signal_pdf_chunk(document) -> bool:
     if isinstance(page, int) and page <= 1 and len(meaningful_tokens) >= 2 and quality >= 0.35:
         return False
     if len(text) < 40 and quality < 0.80:
-        return True
+        # A short timetable field can be mostly digits. Check the label
+        # against the same cutoff without changing the indexed passage.
+        field = PDF_DATE_TIME_FIELD_RE.fullmatch(text)
+        if not field:
+            return True
+        quality = compute_text_quality_score(field["label"])
+        if quality < 0.80:
+            return True
     if token_count < 6 and quality < 0.70:
         return True
     if quality < LOW_SIGNAL_PDF_QUALITY_THRESHOLD:
@@ -1141,7 +1357,10 @@ def get_document_features(document) -> Dict[str, object]:
     source_name = Path(source).stem.lower()
     source_title_normalized = normalize_match_text(source_name)
     text = " ".join(str(document.page_content or "").split())
-    lower_text = text.lower()
+    # A generated header repeats the filename and adds labels such as "Файл".
+    # Keep title and vector matches without counting the header as body text.
+    synthetic = bool(metadata.get("synthetic_source_header"))
+    lower_text = "" if synthetic else text.lower()
     page = metadata.get("page")
     chunk_index = metadata.get("chunk_index")
     features: Dict[str, object] = {
@@ -1152,11 +1371,10 @@ def get_document_features(document) -> Dict[str, object]:
         "source_year_terms": set(extract_year_terms(source_name)),
         "source_class_terms": set(extract_class_terms(source_name)),
         "source_part_terms": set(extract_part_terms(source_name)),
-        "text": text,
         "lower_text": lower_text,
         "tokens": set(extract_query_terms(lower_text)),
         "quality": compute_text_quality_score(text),
-        "is_early_pdf_chunk": source.lower().endswith(".pdf")
+        "is_early_pdf_chunk": not synthetic and source.lower().endswith(".pdf")
         and (
             (isinstance(page, int) and page <= 1)
             or (isinstance(chunk_index, int) and chunk_index <= 1)
@@ -1170,10 +1388,11 @@ def iter_store_documents(store: FAISS):
     docstore = getattr(store, "docstore", None)
     if docstore is None:
         return []
-    if hasattr(docstore, "_dict"):
-        items = list(docstore._dict.items())
-    else:
-        items = []
+
+    def rows():
+        if hasattr(docstore, "_dict"):
+            yield from docstore._dict.items()
+            return
         index_map = getattr(store, "index_to_docstore_id", {}) or {}
         for doc_id in index_map.values():
             if doc_id is None:
@@ -1182,10 +1401,13 @@ def iter_store_documents(store: FAISS):
                 document = docstore.search(doc_id)
             except Exception:
                 continue
-            if document is None:
-                continue
-            items.append((doc_id, document))
-    return items[:DOC_SCAN_LIMIT]
+            if document is not None:
+                yield doc_id, document
+
+    if DOC_SCAN_LIMIT < 0:
+        # A negative slice counts from the end of the successful lookups.
+        return list(rows())[:DOC_SCAN_LIMIT]
+    return list(islice(rows(), min(DOC_SCAN_LIMIT, sys.maxsize)))
 
 
 def _vector_distance_to_bonus(distance: float | None) -> float:
@@ -1198,15 +1420,55 @@ def _vector_distance_to_bonus(distance: float | None) -> float:
     return max(0.0, 1.0 - min(numeric, 1.0)) * 2.0
 
 
-def _build_retrieval_debug_rows(selected_items: List[Dict[str, object]]) -> List[Dict[str, object]]:
+def _include_csv_columns(items, starts):
+    """Use a weaker repeat from the same table for the original column names."""
+    if not starts:
+        return
+    slots = defaultdict(list)
+    for i, item in enumerate(items):
+        source = item["source"]
+        if source in starts:
+            slots[source].append(i)
+    for source, positions in slots.items():
+        if len(positions) < 2:
+            continue
+        group = [items[i] for i in positions]
+        first = starts[source]
+        if any(item["document"] is first for item in group):
+            continue
+        # Preserve passages with a distinct query term or an explicit quotation.
+        last = group[-1]
+        redundant = set(last["matched_terms"]) < set(group[0]["matched_terms"])
+        if last["quoted_content_hits"] or not redundant:
+            continue
+        # Cite the exact first line separately. It has no independent search score.
+        parts = re.split(r"[\r\n]", first.page_content, maxsplit=1)
+        if len(parts) < 2:
+            continue
+        line = parts[0]
+        if not re.search(r"[,;\t]", line) or line.count('"') % 2:
+            continue
+        columns = Document(page_content=line, metadata={**first.metadata, "line_end": 1})
+        for i, item in zip(positions[2:], group[1:-1]):
+            items[i] = item
+        items[positions[1]] = {"document": columns}
+
+
+def _build_retrieval_debug_rows(
+    selected_items: List[Dict[str, object]], *, root: Path | None = None
+) -> List[Dict[str, object]]:
     rows: List[Dict[str, object]] = []
     for rank, item in enumerate(selected_items, start=1):
-        document = item["document"]
-        rows.append(
+        row: Dict[str, object] = {"rank": rank}
+        # Server queries add corpus-relative labels from the final citations.
+        if not SERVER_MODE or root is None:
+            row["source_label"] = format_document_source_label(item["document"], root=root)
+        rows.append(row)
+        if "score" not in item:
+            continue
+        row.update(
             {
-                "rank": rank,
-                "source_label": format_document_source_label(document),
-                "score": round(float(item.get("score", 0.0)), 3),
+                "score": round(float(item["score"]), 3),
                 "vector_bonus": round(float(item.get("vector_bonus", 0.0)), 3),
                 "content_overlap": int(item.get("content_overlap", 0)),
                 "source_overlap": int(item.get("source_overlap", 0)),
@@ -1225,36 +1487,64 @@ def _build_retrieval_debug_rows(selected_items: List[Dict[str, object]]) -> List
 
 
 def retrieve_relevant_docs_with_debug(
-    store: FAISS, question: str, top_k: int
+    store: FAISS, question: str, top_k: int, *, _query_evidence_observation: dict | None = None
 ) -> tuple[List[object], List[Dict[str, object]]]:
-    max_docs = len(getattr(store, "index_to_docstore_id", {}) or {})
+    # The confined view retains only lexical candidates, possibly none.
+    # Vector search and evidence still use the full count after path checks.
+    max_docs = getattr(store, "permitted_count", None)
+    if max_docs is None:
+        max_docs = len(getattr(store, "index_to_docstore_id", {}) or {})
     if max_docs == 0:
         return [], []
 
     effective_k = max(1, min(int(top_k), max_docs))
-    vector_limit = min(max(effective_k * 6, MIN_VECTOR_CANDIDATES), max_docs)
-    vector_limit = min(vector_limit, MAX_VECTOR_CANDIDATES)
+    if type(_query_evidence_observation) is dict:
+        _query_evidence_observation["effective_top_k"] = effective_k
+    vector_limit = min(max(effective_k * 6, MIN_VECTOR_CANDIDATES), max_docs, MAX_VECTOR_CANDIDATES)
     vector_results = []
     try:
         if hasattr(store, "similarity_search_with_score"):
-            vector_results = store.similarity_search_with_score(question, k=vector_limit)
+            # FAISS ranks the original index. Allow for filtered hits in the same search.
+            fetch_limit = min(vector_limit + getattr(store, "skipped_slots", 0), MAX_VECTOR_CANDIDATES)
+            vector_results = store.similarity_search_with_score(question, k=fetch_limit)
+            if fetch_limit > vector_limit:
+                vector_results = vector_results[:vector_limit]
         elif hasattr(store, "similarity_search"):
             vector_results = [
                 (document, None)
                 for document in store.similarity_search(question, k=vector_limit)
             ]
+    except ServiceError:
+        raise
     except Exception as exc:
-        logging.warning("Vector retrieval failed, falling back to lexical scan: %s", exc)
+        if embedding_api:
+            raise ServiceError("dependency_unavailable", "The embedding search failed.", 503, True) from None
+        logging.warning("Vector retrieval failed, falling back to lexical scan (%s)", type(exc).__name__)
 
     query_terms = extract_query_terms(question)
     source_query_terms = extract_source_match_terms(question)
     source_focus_terms = extract_source_focus_terms(question)
-    quoted_phrases = extract_quoted_query_phrases(question)
+    # Assign a file matching nested titles to the most specific one.
+    quoted_phrases, quoted_files = _quoted_query(question)
+    # A quoted phrase can select a file as a whole. Its individual words
+    # should not pull the search toward a different, partially matching name.
+    quoted_terms = {word for phrase in (*quoted_phrases, *quoted_files.values()) for word in phrase.split()}
+    if quoted_terms:
+        quoted_terms.difference_update(normalize_match_text(QUOTED_SPAN_RE.sub(" ", question)).split())
+    # Chinese text need not separate the phrase from surrounding words with spaces.
+    phrase_matches = {
+        phrase: phrase if re.fullmatch(r"[\u4e00-\u9fff]+", phrase) else f" {phrase} "
+        for phrase in quoted_phrases
+    }
+    title_phrases: set[str] = set()
     question_year_terms = extract_year_terms(question)
     question_class_terms = extract_class_terms(question)
     question_part_terms = extract_part_terms(question)
-    has_source_focus = bool(quoted_phrases or source_focus_terms)
-    candidates: Dict[str, Dict[str, object]] = {}
+    has_source_focus = bool(quoted_phrases or quoted_files or source_focus_terms)
+    candidates: Dict[DocumentKey, Dict[str, object]] = {}
+    csv_starts = {}
+    corpus_root = getattr(store, "root", None)
+    file_matches = {}
     source_max_scores: Dict[str, float] = defaultdict(float)
     source_match_scores: Dict[str, float] = defaultdict(float)
     source_focus_scores: Dict[str, float] = defaultdict(float)
@@ -1293,8 +1583,18 @@ def retrieve_relevant_docs_with_debug(
     for document, distance in vector_results:
         upsert(document, vector_distance=distance)
 
-    for _, document in iter_store_documents(store):
+    def add_matching_features(document, entry=None):
         features = get_document_features(document)
+        # Use the same permitted snapshot, even when the question contains
+        # no column names. A filename header is not a table heading.
+        source = str(features["source"])
+        csv_table = effective_k > 1 and source.lower().endswith(".csv")
+        if csv_table:
+            metadata = document.metadata
+            if (metadata.get("line_start") == 1 and metadata.get("chunk_index") == 0
+                    and not metadata.get("synthetic_source_header")):
+                path = str(corpus_root / source) if isinstance(corpus_root, Path) else source
+                csv_starts[path] = document
         lower_text = str(features["lower_text"])
         tokens = features["tokens"]
         source_terms = set(features["source_terms"])
@@ -1303,36 +1603,50 @@ def retrieve_relevant_docs_with_debug(
         source_part_terms = set(features["source_part_terms"])
         source_title_normalized = str(features["source_title_normalized"])
         quality = float(features["quality"])
-        content_overlap = sum(1 for term in query_terms if term in tokens or term in lower_text)
+        matched_terms = [term for term in query_terms if term in tokens or term in lower_text]
+        content_overlap = len(matched_terms)
+        padded_title = f" {source_title_normalized} "
+        matching_titles = [phrase for phrase, pattern in phrase_matches.items() if pattern in padded_title]
+        if quoted_files:
+            # Compare the displayed filename with index metadata only. Never open a user-supplied path.
+            if source not in file_matches:
+                path = Path(source)
+                if isinstance(corpus_root, Path) and path.is_relative_to(corpus_root):
+                    path = path.relative_to(corpus_root)
+                file_match = quoted_files.get(path.name)
+                if not path.is_absolute():
+                    file_match = quoted_files.get(path.as_posix(), file_match)
+                file_matches[source] = file_match
+            if file_matches[source]:
+                matching_titles.insert(0, file_matches[source])
+        unmatched = quoted_terms
+        if matching_titles:
+            unmatched = quoted_terms.difference(word for title in matching_titles for word in title.split())
         source_overlap = sum(
             1
             for term in source_query_terms
-            if term in source_terms or term in source_title_normalized
+            if term not in unmatched and (term in source_terms or term in source_title_normalized)
         )
         source_focus_overlap = sum(
             1
             for term in source_focus_terms
-            if term in source_terms or term in source_title_normalized
+            if term not in unmatched and (term in source_terms or term in source_title_normalized)
         )
-        quoted_source_hits = sum(
-            1 for phrase in quoted_phrases if phrase and phrase in source_title_normalized
-        )
-        quoted_content_hits = sum(
-            1 for phrase in quoted_phrases if phrase and phrase in lower_text
-        )
+        quoted_source_hits = len(matching_titles)
+        # Compare whole words using the same normalization as the quotation.
+        # Keep the original text for excerpts and only prepare this on demand.
+        matched_phrases = []
+        if quoted_phrases and lower_text:
+            if "phrase_text" not in features:
+                features["phrase_text"] = f" {normalize_match_text(lower_text)} "
+            phrase_text = str(features["phrase_text"])
+            matched_phrases = [phrase for phrase, pattern in phrase_matches.items() if pattern in phrase_text]
+        quoted_content_hits = len(matched_phrases)
         source_year_hits = sum(1 for term in question_year_terms if term in source_year_terms)
         source_class_hits = sum(1 for term in question_class_terms if term in source_class_terms)
         source_part_hits = sum(1 for term in question_part_terms if term in source_part_terms)
-        exact_source_title_match = any(
-            phrase
-            and (
-                source_title_normalized == phrase
-                or source_title_normalized.startswith(f"{phrase} ")
-                or f" {phrase} " in f" {source_title_normalized} "
-            )
-            for phrase in quoted_phrases
-        )
-        if (
+        exact_source_title_match = bool(matching_titles)
+        if entry is None and (
             content_overlap == 0
             and source_overlap == 0
             and source_focus_overlap == 0
@@ -1343,8 +1657,17 @@ def retrieve_relevant_docs_with_debug(
             and source_part_hits == 0
             and not exact_source_title_match
         ):
-            continue
-        entry = upsert(document)
+            return
+        if entry is None:
+            entry = upsert(document)
+        if csv_table or matching_titles:
+            entry["matched_terms"] = matched_terms
+        # Generated headers have no body text in the matching features.
+        if matched_phrases or matching_titles:
+            entry["matched_phrases"] = matched_phrases
+        if matching_titles and lower_text:
+            title_phrases.update(matching_titles)
+            entry["passage_title"] = matching_titles[0]
         entry["content_overlap"] = max(int(entry["content_overlap"]), content_overlap)
         entry["source_overlap"] = max(int(entry["source_overlap"]), source_overlap)
         entry["source_focus_overlap"] = max(int(entry["source_focus_overlap"]), source_focus_overlap)
@@ -1373,35 +1696,21 @@ def retrieve_relevant_docs_with_debug(
         )
         entry["quality"] = max(float(entry["quality"]), quality)
 
+    # The scan limit bounds discovery of additional lexical matches. Every
+    # vector hit already belongs to the candidate set, even beyond that limit.
+    for entry in candidates.values():
+        add_matching_features(entry["document"], entry)
+    for _, document in iter_store_documents(store):
+        if _document_cache_key(document) not in candidates:
+            add_matching_features(document)
+
     def finalize(selected_items: List[Dict[str, object]]) -> tuple[List[object], List[Dict[str, object]]]:
-        return [item["document"] for item in selected_items], _build_retrieval_debug_rows(selected_items)
+        _include_csv_columns(selected_items, csv_starts)
+        rows = _build_retrieval_debug_rows(selected_items, root=corpus_root)
+        return [item["document"] for item in selected_items], rows
 
     if not candidates:
-        fallback_items: List[Dict[str, object]] = []
-        for document, distance in vector_results[:effective_k]:
-            features = get_document_features(document)
-            vector_bonus = _vector_distance_to_bonus(distance)
-            fallback_items.append(
-                {
-                    "document": document,
-                    "vector_distance": distance,
-                    "vector_bonus": vector_bonus,
-                    "content_overlap": 0,
-                    "source_overlap": 0,
-                    "source_focus_overlap": 0,
-                    "quoted_source_hits": 0,
-                    "quoted_content_hits": 0,
-                    "source_year_hits": 0,
-                    "source_class_hits": 0,
-                    "source_part_hits": 0,
-                    "exact_source_title_match": False,
-                    "early_pdf_bonus": 0.0,
-                    "all_terms_present": False,
-                    "quality": float(features["quality"]),
-                    "score": vector_bonus + (float(features["quality"]) * 1.8),
-                }
-            )
-        return finalize(fallback_items)
+        return [], []
 
     has_lexical_hits = any(
         int(item["content_overlap"]) > 0
@@ -1416,10 +1725,22 @@ def retrieve_relevant_docs_with_debug(
         for item in candidates.values()
     )
 
+    # CorpusStore has checked the paths. Join relative and absolute spellings
+    # for ranking only, without resolving paths again or mutating the index.
+    source_groups: dict[str, str] = {}
+    cited_sources: set[str] = set()
     for entry in candidates.values():
         document = entry["document"]
         features = get_document_features(document)
-        source = str(features["source"])
+        raw_source = str(features["source"])
+        if raw_source not in source_groups:
+            source_groups[raw_source] = (
+                str(corpus_root / raw_source) if isinstance(corpus_root, Path) else raw_source
+            )
+        source = source_groups[raw_source]
+        entry["source"] = source
+        if file_matches.get(raw_source) and "passage_title" in entry:
+            cited_sources.add(source)
         score = (
             float(entry["vector_bonus"])
             + (float(entry["source_overlap"]) * 10.0)
@@ -1477,85 +1798,130 @@ def retrieve_relevant_docs_with_debug(
             )
         ]
 
-    def source_of(item) -> str:
-        return str(get_document_features(item["document"])["source"])
+    # A cover may repeat several requested titles. Within each file, prefer
+    # other quoted phrases and question words. Title hits still break ties.
+    title_terms = {term for title in title_phrases for term in title.split()}
 
-    def source_entries_for(source: str) -> List[Dict[str, object]]:
-        source_entries = [item for item in ranked if source_of(item) == source]
-        source_entries.sort(
-            key=lambda item: (
-                0 if item["exact_source_title_match"] else 1,
-                -int(item["quoted_source_hits"]),
-                -int(item["source_focus_overlap"]),
-                -int(item["source_year_hits"]),
-                -int(item["source_part_hits"]),
-                -int(item["source_class_hits"]),
-                -int(item["source_overlap"]),
-                -int(item["quoted_content_hits"]),
-                -int(item["content_overlap"]),
-                0 if item["all_terms_present"] else 1,
-                int(((getattr(item["document"], "metadata", {}) or {}).get("chunk_index", 10**6))),
-                -float(item["score"]),
-            )
+    def passage_order_key(item):
+        metadata = getattr(item["document"], "metadata", {}) or {}
+        phrase_hits = term_hits = 0
+        if "passage_title" in item:
+            # An event named in the cited file can also be the title of another file.
+            if item["source"] in cited_sources:
+                phrase_hits = int(item["quoted_content_hits"])
+            else:
+                phrase_hits = sum(phrase not in title_phrases for phrase in item["matched_phrases"])
+            term_hits = sum(term not in title_terms for term in item["matched_terms"])
+        return (
+            bool(metadata.get("synthetic_source_header")),
+            not item.get("first_for_phrase"),
+            0 if item["exact_source_title_match"] else 1,
+            -int(item["quoted_source_hits"]),
+            -int(item["source_focus_overlap"]),
+            -int(item["source_year_hits"]),
+            -int(item["source_part_hits"]),
+            -int(item["source_class_hits"]),
+            -int(item["source_overlap"]),
+            -phrase_hits,
+            -term_hits,
+            -int(item["quoted_content_hits"]),
+            -int(item["content_overlap"]),
+            0 if item["all_terms_present"] else 1,
+            int(metadata.get("chunk_index", 10**6)),
+            -float(item["score"]),
         )
-        return source_entries
 
     def source_order_key(source: str):
         return (
+            source not in cited_sources,
             -float(source_focus_scores.get(source, 0.0)),
             -float(source_match_scores.get(source, 0.0)),
             -float(source_max_scores.get(source, 0.0)),
             source,
         )
 
-    selected: List[Dict[str, object]] = []
-    selected_keys = set()
-
-    if has_source_focus and source_focus_scores:
+    # Give exact filenames and relative paths first choice of the available
+    # slots. Other quoted titles can still reserve a passage below.
+    sources = cited_sources.copy()
+    # A quoted event or service can occur only in the text. An incidental
+    # filename match must not exclude the passages that actually name it.
+    if quoted_phrases and not any(item["exact_source_title_match"] for item in ranked):
+        sources = {item["source"] for item in ranked if item["quoted_content_hits"]}
+        if sources:
+            # top_k is a limit. Extra pages in the same file should share at
+            # least one question term when a quoted phrase identified the text.
+            ranked = [item for item in ranked if item["quoted_content_hits"] or item["content_overlap"]]
+    if not sources and has_source_focus and source_focus_scores:
         best_focus_score = max(source_focus_scores.values())
-        focus_sources = [
+        sources = {
             source
             for source, focus_score in source_focus_scores.items()
             if focus_score >= max(1.5, best_focus_score - 0.75)
-        ]
-        focus_sources.sort(key=source_order_key)
-        for source in focus_sources:
-            for item in source_entries_for(source)[: min(4, effective_k)]:
-                key = _document_cache_key(item["document"])
-                if key in selected_keys:
-                    continue
-                selected.append(item)
-                selected_keys.add(key)
-                if len(selected) >= effective_k:
-                    return finalize(selected)
-        if selected:
-            return finalize(selected)
+        }
+    if not sources:
+        sources = {
+            source
+            for source, source_score in source_max_scores.items()
+            if source_score >= 8.0 and source_match_scores.get(source, 0.0) > 0.0
+        }
+    if not sources:
+        return finalize(ranked[:effective_k])
 
-    strong_sources = [
-        source
-        for source, source_score in source_max_scores.items()
-        if source_score >= 8.0 and source_match_scores.get(source, 0.0) > 0.0
-    ]
-    strong_sources.sort(key=source_order_key)
-    if strong_sources:
-        for source in strong_sources:
-            for item in source_entries_for(source)[: min(4, effective_k)]:
-                key = _document_cache_key(item["document"])
-                if key in selected_keys:
-                    continue
-                selected.append(item)
-                selected_keys.add(key)
-                if len(selected) >= effective_k:
-                    return finalize(selected)
-        if selected:
-            return finalize(selected)
+    # A longer title can outscore a shorter one by more than the focus
+    # margin. Admit the best file per quoted title, keeping the original
+    # cutoff for additional copies and other editions.
+    reserved = defaultdict(int)
+    per_file = 4
+    if title_phrases and effective_k > 1:
+        passage_titles = {item["source"]: item["passage_title"] for item in ranked if "passage_title" in item}
+        first_by_title = {}
+        copies = []
+        for source in sorted(passage_titles, key=source_order_key):
+            title = passage_titles[source]
+            if title not in first_by_title:
+                first_by_title[title] = source
+            elif source in sources:
+                copies.append(source)
+        if len(first_by_title) > 1:
+            sources.update(first_by_title.values())
+        for source in (list(first_by_title.values()) + copies)[:effective_k]:
+            if source in sources:
+                reserved[source] = 1
+    elif len(quoted_phrases) > 1 and effective_k > 1:
+        # With names only in the body, one file can cover several events.
+        # Reserve the best hit for each new phrase before repeats or headers.
+        missing = set(quoted_phrases)
+        slots = effective_k
+        for item in ranked:
+            matches = item.get("matched_phrases")
+            source = item["source"]
+            if not matches or source not in sources or missing.isdisjoint(matches):
+                continue
+            if reserved[source] >= per_file:
+                continue
+            missing.difference_update(matches)
+            item["first_for_phrase"] = True
+            reserved[source] += 1
+            slots -= 1
+            if not slots or not missing:
+                break
 
+    # Keep source order and leave room for the reserved passages.
+    by_source = defaultdict(list)
     for item in ranked:
-        key = _document_cache_key(item["document"])
-        if key in selected_keys:
+        if item["source"] in sources:
+            by_source[item["source"]].append(item)
+    selected: List[Dict[str, object]] = []
+    remaining = effective_k - sum(reserved.values())
+    for source in sorted(by_source, key=source_order_key):
+        minimum = reserved.get(source, 0)
+        if not minimum and not remaining:
             continue
-        selected.append(item)
-        selected_keys.add(key)
+        group = by_source[source]
+        group.sort(key=passage_order_key)
+        group = group[: min(per_file, remaining + minimum)]
+        selected.extend(group)
+        remaining -= len(group) - minimum
         if len(selected) >= effective_k:
             break
     return finalize(selected)
@@ -1576,7 +1942,8 @@ def log_gpu_info() -> None:
         name = pynvml.nvmlDeviceGetName(handle)
         mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
         logging.info(
-            "GPU detected: %s, total %.2f GB", name.decode(), mem.total / (1024**3)
+            "GPU detected: %s, total %.2f GB",
+            name.decode() if isinstance(name, bytes) else name, mem.total / (1024**3)
         )
     except Exception as exc:  # best effort logging
         logging.warning("Unable to query GPU info: %s", exc)
@@ -1587,7 +1954,8 @@ def log_gpu_info() -> None:
             pass
 
 
-log_gpu_info()
+if not embedding_api:
+    log_gpu_info()
 
 # -------------------- Documents / Index --------------------
 
@@ -1606,7 +1974,7 @@ def build_source_header_text(path: Path) -> str:
     metadata_payload = metadata_match.group("meta").strip() if metadata_match else ""
     year_match = SOURCE_HEADER_YEAR_RE.search(metadata_payload or condensed_stem)
     if year_match:
-        lines.append(f"Год издания: {year_match.group(1)}.")
+        lines.append(f"Год в имени файла: {year_match.group(1)}.")
 
     class_match = SOURCE_HEADER_CLASS_RE.search(condensed_stem)
     if class_match:
@@ -1615,15 +1983,6 @@ def build_source_header_text(path: Path) -> str:
     part_match = SOURCE_HEADER_PART_RE.search(condensed_stem)
     if part_match:
         lines.append(f"Часть: {part_match.group(1).upper()}.")
-
-    if metadata_payload:
-        author_fragment = metadata_payload
-        if year_match:
-            author_fragment = author_fragment.replace(year_match.group(1), " ")
-        author_fragment = re.sub(r"\bг(?:од)?\.?\b", " ", author_fragment, flags=re.IGNORECASE)
-        author_fragment = re.sub(r"\s+", " ", author_fragment).strip(" .-_")
-        if author_fragment:
-            lines.append(f"Автор или редактор: {author_fragment}.")
 
     return "\n".join(lines)
 
@@ -1642,24 +2001,65 @@ def build_source_header_document(path: Path) -> Document:
     )
 
 
-def load_text_like_documents(path: Path) -> List[Document]:
-    raw_bytes = path.read_bytes()
-    last_exc: Exception | None = None
-    for encoding in ("utf-8", "utf-8-sig", "cp1251", "cp866"):
+def _decode_document_text(data: bytes) -> str:
+    # UTF-32 LE starts with the same two bytes as UTF-16 LE.
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return data.decode("utf-32")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16")
+    if data.startswith(codecs.BOM_UTF8):
+        return data.decode("utf-8-sig")
+    for encoding in ("utf-8", "cp1251"):
         try:
-            text = raw_bytes.decode(encoding)
-            return [Document(page_content=text, metadata={"source": str(path)})]
-        except UnicodeDecodeError as exc:
-            last_exc = exc
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("cp866")
+
+
+def load_text_like_documents(path: Path) -> List[Document]:
+    text = _decode_document_text(path.read_bytes())
+    return [Document(page_content=text, metadata={"source": str(path)})]
+
+
+class _PdfOcrError(RuntimeError):
+    """Stop a rebuild rather than replacing an index with unreadable scans."""
+
+
+def _recognize_pdf_page(path: Path, page: int) -> str:
+    # Render one physical page at a time. No document text, keys or filenames
+    # are passed to Tesseract, and neither tool needs a temporary image file.
+    number = str(page + 1)
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "TESSDATA_PREFIX") if k in os.environ}
     try:
-        text = raw_bytes.decode("utf-8", errors="replace")
-        return [Document(page_content=text, metadata={"source": str(path)})]
-    except Exception as exc:  # pragma: no cover - defensive fallback
-        last_exc = exc
-    raise RuntimeError(f"Failed to decode text document {path}: {last_exc}")
+        image = subprocess.run(
+            ["pdftoppm", "-f", number, "-l", number, "-singlefile", "-scale-to", "2400", "-gray", str(path)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            check=True, timeout=60, env=env,
+        ).stdout
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "rus+eng", "--dpi", "240"],
+            input=image, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=60, env=env,
+        )
+        return result.stdout.decode("utf-8").strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise _PdfOcrError("PDF OCR failed. Check Poppler and Tesseract (rus+eng) or disable LOCALRAG_PDF_OCR.") from None
 
 
-def load_documents():
+def _read_scanned_pages(path: Path, pages: list[Document]) -> None:
+    # Some image-only PDFs repeat a short watermark as the entire text layer.
+    labels = [" ".join(doc.page_content.split()) if len(doc.page_content) <= 64 else None for doc in pages]
+    counts = Counter(labels)
+    for doc, label in zip(pages, labels):
+        if label is None or (label and counts[label] < 2):
+            continue
+        text = _recognize_pdf_page(path, doc.metadata["page"])
+        if len(text) > len(label):
+            doc.page_content = text
+
+
+def load_documents(*, scanned_sources: set[str] | None = None) -> list[Document]:
+    """Optionally record the regular files selected by the scan, independently of loader metadata."""
     docs = []
     docs_root = get_docs_path()
     loader_by_suffix = {
@@ -1676,34 +2076,79 @@ def load_documents():
         ".yml": load_text_like_documents,
         ".yaml": load_text_like_documents,
     }
-    candidate_files = sorted(
-        (
-            path
-            for path in docs_root.rglob("*")
-            if path.is_file() and path.suffix.lower() in loader_by_suffix
-        ),
-        key=lambda path: str(path).lower(),
-    )
-    for path in candidate_files:
-        loader_factory = loader_by_suffix.get(path.suffix.lower())
-        if loader_factory is None:
+    def relative_source_path(path):
+        return corpus_relative_path(path, docs_root, strict_io=SERVER_MODE)
+
+    # os.walk treats is_dir() errors as files without calling onerror.
+    # Losing a subtree that way could replace a good index with a partial one.
+    candidate_files = []
+    pending = [docs_root]
+    while pending:
+        parent = pending.pop()
+        # Check the original path before opening a subtree, including junctions.
+        if parent != docs_root and relative_source_path(parent) is None:
             continue
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                try:
+                    directory = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    if SERVER_MODE:
+                        raise
+                    directory = False
+                path = parent / entry.name
+                if directory:
+                    pending.append(path)
+                elif path.suffix.lower() in loader_by_suffix:
+                    relative = relative_source_path(path)
+                    if relative is None:
+                        continue
+                    # is_file() may hide stat failures, including a disappearing entry.
+                    regular = stat.S_ISREG(path.lstat().st_mode) if SERVER_MODE else path.is_file()
+                    if regular:
+                        candidate_files.append(path)
+                        if scanned_sources is not None:
+                            scanned_sources.add(relative)
+
+    for path in sorted(candidate_files, key=lambda path: str(path).lower()):
+        try:
+            if relative_source_path(path) is None or not stat.S_ISREG((info := path.lstat()).st_mode):
+                raise _IndexSourceError("Scanned source changed before loading")
+            version = source_version(info)
+        except (OSError, _IndexSourceError):
+            if SERVER_MODE:
+                raise
+            continue
+        loader_factory = loader_by_suffix[path.suffix.lower()]
+        start = len(docs)
         try:
             loader_result = loader_factory(path)
             if hasattr(loader_result, "load"):
                 file_docs = loader_result.load()
             else:
                 file_docs = loader_result
+            if PDF_OCR and path.suffix.lower() == ".pdf":
+                _read_scanned_pages(path, file_docs)
             docs.extend(file_docs)
         except Exception as exc:
-            logging.warning("Loader failed for %s: %s", path, exc)
+            if SERVER_MODE or isinstance(exc, _PdfOcrError):
+                raise
+            logging.warning("Document loader failed (%s)", type(exc).__name__)
         docs.append(build_source_header_document(path))
-    logging.info("Loaded %s document fragments from %s files in %s", len(docs), len(candidate_files), docs_root)
+        # A local Web index may later be used with an answer API. Record the
+        # pre-read version for every page and the filename header in both modes.
+        for doc in docs[start:]:
+            doc.metadata["_source_version"] = version
+    logging.info("Loaded %s document fragments from %s files", len(docs), len(candidate_files))
     return docs
 
 
 def get_embeddings():
     global _cached_embeddings
+    if embedding_api:
+        # FAISS keeps this client with the store. A new build can adopt a new
+        # dimension while searches on an older snapshot still check its own.
+        return EmbeddingAPI(embedding_api, get_embedding_model_name())
     with embeddings_lock:
         if _cached_embeddings is not None:
             return _cached_embeddings
@@ -1711,7 +2156,7 @@ def get_embeddings():
     try:
         embeddings = _build_embeddings_client(current_embedding_model)
     except Exception as exc:
-        logging.exception("Failed to load embeddings: %s", exc)
+        logging.error("Failed to load embeddings (%s)", type(exc).__name__)
         raise RuntimeError(
             f"Embedding model '{current_embedding_model}' is not available. "
             "Download it before running (for offline use run once with internet) "
@@ -1725,8 +2170,9 @@ def get_embeddings():
 
 def build_vectorstore():
     set_index_status("indexing", progress=8)
-    docs = load_documents()
-    if not docs:
+    scanned_sources = set() if SERVER_MODE else None
+    docs = load_documents(scanned_sources=scanned_sources) if SERVER_MODE else load_documents()
+    if not docs and not scanned_sources:
         return None, ("no_documents", {}), 0
 
     set_index_status("indexing", progress=24)
@@ -1737,23 +2183,21 @@ def build_vectorstore():
     )
     raw_splits = []
     for source_doc in docs:
-        metadata = getattr(source_doc, "metadata", {}) or {}
         try:
             raw_splits.extend(splitter.split_documents([source_doc]))
         except Exception as exc:
-            logging.warning(
-                "Failed to split document %s: %s",
-                metadata.get("source") or "<unknown>",
-                exc,
-            )
+            if SERVER_MODE:
+                raise
+            logging.warning("Failed to split document (%s)", type(exc).__name__)
     annotate_document_line_ranges(docs, raw_splits)
     chunk_positions: Dict[str, int] = defaultdict(int)
     splits = []
     filtered_chunks = 0
     kept_sources = set()
-    for doc in raw_splits:
+    for doc, normalized in _indexed_sources(raw_splits):
+        if _require_current_sources() and not normalized:
+            continue
         metadata = getattr(doc, "metadata", {}) or {}
-        normalized = _normalize_source_path(metadata.get("source")) or ""
         metadata["chunk_index"] = chunk_positions[normalized]
         chunk_positions[normalized] += 1
         if is_low_signal_pdf_chunk(doc):
@@ -1762,26 +2206,35 @@ def build_vectorstore():
         splits.append(doc)
         if normalized:
             kept_sources.add(normalized)
+    # A loader may supply extra, inadmissible chunks. Dropping those is safe,
+    # but every file selected by the scan must still have a chunk (at least its header).
+    if scanned_sources and not scanned_sources.issubset(kept_sources):
+        raise _IndexSourceError("Scanned source missing before embedding")
     if filtered_chunks:
         logging.info("Filtered %s low-signal PDF chunks during indexing", filtered_chunks)
     if not splits:
+        if SERVER_MODE and raw_splits and not chunk_positions:
+            # A failed source check must not retire the last good snapshot.
+            raise ValueError("No admissible index sources")
         return None, ("no_documents", {}), 0
     set_index_status("indexing", progress=46)
     try:
         embeddings = get_embeddings()
     except RuntimeError as exc:
-        return None, ("build_failed", {"error": str(exc)}), len(kept_sources)
+        error = type(exc).__name__ if SERVER_MODE else str(exc)
+        return None, ("build_failed", {"error": error}), len(kept_sources)
 
     set_index_status("indexing", progress=68)
     _doc_feature_cache.clear()
     vectordb = FAISS.from_documents(splits, embeddings)
+    vectordb._localrag_revision = f"idx_{uuid.uuid4().hex}"
     set_index_status("indexing", progress=92)
     try:
-        INDEX_PATH.mkdir(parents=True, exist_ok=True)
-        vectordb.save_local(str(INDEX_PATH))
-        write_embedding_index_metadata()
+        _persist_vectorstore(vectordb, kept_sources)
+    except _IndexSourceError:
+        raise
     except Exception as exc:
-        logging.exception("Failed to persist vector store: %s", exc)
+        logging.error("Failed to persist vector store (%s)", type(exc).__name__)
         return (
             vectordb,
             ("saved_failed", {}),
@@ -1793,27 +2246,43 @@ def build_vectorstore():
 def load_persisted_index() -> bool:
     global vectordb, needs_reindex, indexed_file_count
 
-    if not (INDEX_PATH / "index.faiss").exists():
-        return False
-    if not persisted_index_matches_embedding_config():
-        logging.info(
-            "Persisted index metadata does not match embedding model %s adapter v%s; rebuilding",
-            get_embedding_model_name(),
-            EMBEDDING_ADAPTER_VERSION,
-        )
+    metadata = _matching_index_metadata()
+    if metadata is None:
+        logging.info("Index metadata missing or incompatible; rebuilding")
         needs_reindex = True
         return False
+    revision = metadata.get("index_revision")
+    valid_revision = isinstance(revision, str) and re.fullmatch(r"idx_[A-Za-z0-9_-]{1,80}", revision) is not None
     try:
+        if SERVER_MODE:
+            _require_corpus_entry(metadata["docs_root"])
+        if SERVER_MODE or "index_snapshot_sha256" in metadata:
+            checksum = metadata.get("index_snapshot_sha256")
+            if (not valid_revision or not isinstance(checksum, str)
+                    or checksum != _index_snapshot_sha256(INDEX_PATH, metadata)):
+                logging.warning("Index snapshot missing or inconsistent; rebuilding")
+                needs_reindex = True
+                return False
+        elif not (INDEX_PATH / "index.faiss").is_file():
+            return False
+        elif not valid_revision:
+            revision = f"idx_legacy_{(INDEX_PATH / 'index.faiss').stat().st_mtime_ns}"
         embeddings = get_embeddings()
         loaded_vectordb = FAISS.load_local(
             str(INDEX_PATH),
             embeddings,
             allow_dangerous_deserialization=True,
         )
+        if isinstance(embeddings, EmbeddingAPI):
+            embeddings.dimension = loaded_vectordb.index.d
+        count = len(_sources_from_vectordb(loaded_vectordb))
+        if SERVER_MODE and not count:
+            raise ValueError("No sources in persisted index")
     except Exception as exc:
-        logging.exception("Failed to load persisted index: %s", exc)
+        logging.error("Failed to load persisted index (%s)", type(exc).__name__)
+        needs_reindex = True
         return False
-    count = _count_sources_from_vectordb(loaded_vectordb)
+    loaded_vectordb._localrag_revision = revision
     with index_lock:
         _doc_feature_cache.clear()
         vectordb = loaded_vectordb
@@ -1824,36 +2293,46 @@ def load_persisted_index() -> bool:
     return True
 
 
-def rebuild_index() -> str:
+def rebuild_index(*, startup: bool = False) -> str:
     global vectordb, needs_reindex, indexed_file_count
     with index_lock:
         set_index_status("indexing", progress=2)
     try:
         new_vectordb, status_tuple, source_count = build_vectorstore()
+        # A missing NAS mount can leave an empty directory at startup. Only
+        # an explicit server rebuild can retire the last snapshot for an empty corpus.
+        if status_tuple[0] == "no_documents" and not (SERVER_MODE and startup):
+            INDEX_METADATA_FILE.unlink(missing_ok=True)
     except Exception as exc:
-        logging.exception("Failed to rebuild index: %s", exc)
+        logging.error("Failed to rebuild index (%s)", type(exc).__name__)
         with index_lock:
             needs_reindex = True
-            set_index_status("build_failed", error=str(exc))
+            set_index_status("build_failed", error=type(exc).__name__ if SERVER_MODE else str(exc))
         return get_localized_status()
 
     with index_lock:
-        _doc_feature_cache.clear()
-        vectordb = new_vectordb
-        pending_changes.clear()
         code, params = status_tuple
-        if new_vectordb is not None:
-            indexed_file_count = source_count
-        elif code == "no_documents":
-            indexed_file_count = 0
-        needs_reindex = new_vectordb is None and code != "no_documents"
+        if SERVER_MODE and code in {"build_failed", "saved_failed"}:
+            needs_reindex = True
+        else:
+            _doc_feature_cache.clear()
+            vectordb = new_vectordb
+            pending_changes.clear()
+            if new_vectordb is not None:
+                indexed_file_count = source_count
+            elif code == "no_documents":
+                indexed_file_count = 0
+            needs_reindex = new_vectordb is None and code != "no_documents"
         set_index_status(code, **params)
     return get_localized_status()
 
 
-def mark_index_dirty(change_description: str | None = None) -> None:
+def mark_index_dirty(change_description: str | None = None, *, store=None) -> None:
     global needs_reindex
     with index_lock:
+        if store is not None and (store is not vectordb or index_status_code not in
+                                  {"ready_ask", "ready_loaded", "changes_detected"}):
+            return
         if change_description and change_description not in pending_changes:
             if len(pending_changes) >= 20:
                 if pending_changes[-1] != "...":
@@ -1870,49 +2349,48 @@ def mark_index_dirty(change_description: str | None = None) -> None:
             set_index_status("changes_detected")
 
 
-def build_context_preview(text: str) -> str:
-    if not text:
-        return ""
-    if len(text) <= MAX_CONTEXT_DISPLAY_CHARS:
-        return text
-    trimmed = text[:MAX_CONTEXT_DISPLAY_CHARS].rstrip()
-    return (
-        trimmed
-        + "\n\n... (context truncated; adjust TOP_K or MAX_CONTEXT_DISPLAY_CHARS)"
-    )
+def _document_preview_blocks(
+    documents: List[object], *, root: Path | None = None, source_files: list[str] | None = None
+):
+    for rank, document in enumerate(documents):
+        text = str(getattr(document, "page_content", "") or "").strip()
+        if text:
+            # Use the checked path for copying. Web debug rows retain the local display path.
+            file = source_files[rank] if source_files is not None else None
+            yield format_document_source_label(document, root=root, source_file=file), text
 
 
 def build_context_preview_from_docs(documents: List[object]) -> str:
-    blocks = []
-    for document in documents:
-        text = str(getattr(document, "page_content", "") or "").strip()
-        if not text:
-            continue
-        header = format_document_source_label(document)
-        blocks.append(f"{header}\n{text}")
-    return build_context_preview("\n---\n".join(blocks))
+    return ContextPreview.from_blocks(_document_preview_blocks(documents), MAX_CONTEXT_DISPLAY_CHARS).as_text()
 
 
-def build_llm_context_from_docs(documents: List[object]) -> str:
+def build_server_preview(sources) -> ContextPreview:
+    blocks = ((source_label(source), source.excerpt) for source in sources)
+    return ContextPreview.from_blocks(blocks, MAX_CONTEXT_DISPLAY_CHARS)
+
+
+def build_llm_context_from_docs(documents: List[object], *, source_files: list[str] | None = None) -> str:
+    # Only use corpus-relative paths already checked for this retrieval.
+    # Multiple chunks or a filename header from one file share a short name.
+    paths_by_name = {}
+    if source_files is not None:
+        for file in source_files:
+            paths_by_name.setdefault(file.rsplit("/", 1)[-1], set()).add(file)
+
     blocks = []
-    for document in documents:
+    for rank, document in enumerate(documents):
         text = str(getattr(document, "page_content", "") or "").strip()
         if not text:
             continue
         metadata = getattr(document, "metadata", {}) or {}
-        source = str(metadata.get("source") or "")
-        source_name = Path(source).name if source else "unknown-source"
-        parts = [source_name]
-        page = metadata.get("page")
-        if isinstance(page, int):
-            parts.append(f"page {page + 1}")
-        line_start = metadata.get("line_start")
-        line_end = metadata.get("line_end")
-        if isinstance(line_start, int) and isinstance(line_end, int):
-            if line_start == line_end:
-                parts.append(f"line {line_start}")
-            else:
-                parts.append(f"lines {line_start}-{line_end}")
+        if source_files is None:
+            source = str(metadata.get("source") or "")
+            source_name = Path(source).name if source else "unknown-source"
+        else:
+            file = source_files[rank]
+            name = file.rsplit("/", 1)[-1]
+            source_name = file if len(paths_by_name[name]) > 1 else name
+        parts = [source_name, *_source_location_parts(metadata)]
         header = "[source: " + " | ".join(parts) + "]"
         blocks.append(f"{header}\n{text}")
     return "\n---\n".join(blocks)
@@ -1930,10 +2408,43 @@ def unique_preserve_order(items: List[str]) -> List[str]:
     return result
 
 
+PROMPT_LANGUAGE_RULES = {
+    "en": (
+        "Answer only in English. Do not mix English with Russian, Chinese, Korean, "
+        "Hebrew, or any other language unless you are directly quoting the source context."
+    ),
+    "ru": (
+        "Отвечай только на русском языке, естественно и современно. "
+        "Используй кириллицу для заголовков, связок и служебных слов. "
+        "Не смешивай русский с английским, китайским, корейским, ивритом или другими "
+        "языками, кроме прямых коротких цитат из контекста."
+    ),
+    "nl": (
+        "Answer only in Dutch. Do not mix Dutch with other languages unless you are "
+        "directly quoting the source context."
+    ),
+    "zh": (
+        "Answer only in Simplified Chinese. Do not mix Chinese with other languages "
+        "unless you are directly quoting the source context."
+    ),
+    "he": (
+        "Answer only in Hebrew. Do not mix Hebrew with other languages unless you are "
+        "directly quoting the source context."
+    ),
+}
+
+
 def infer_answer_language(role_prompt: str | None) -> str | None:
-    prompt = str(role_prompt or "").lower()
+    prompt = str(role_prompt or "").strip()
     if not prompt:
         return None
+    # build_role_prompt puts the resolved policy first. Role text can mention other languages.
+    first_rule = prompt.partition("\n\n")[0]
+    for language, rule in PROMPT_LANGUAGE_RULES.items():
+        if first_rule == rule:
+            return language
+    # Standalone callers can still pass a free-form instruction.
+    prompt = prompt.lower()
     if "русском языке" in prompt or "по-русски" in prompt:
         return "ru"
     if "english" in prompt:
@@ -1974,18 +2485,6 @@ def build_output_language_guard(answer_lang: str | None) -> str:
     return guards.get(str(answer_lang or "").strip().lower(), "")
 
 
-def should_disable_thinking(model_name: str | None) -> bool:
-    normalized = str(model_name or "").strip().lower()
-    return normalized.startswith(NON_THINKING_MODEL_PREFIXES)
-
-
-def build_ollama_generate_payload(model_name: str, prompt: str) -> dict:
-    payload = {"model": model_name, "prompt": prompt, "stream": False}
-    if should_disable_thinking(model_name):
-        payload["think"] = False
-    return payload
-
-
 def answer_needs_language_repair(answer_text: str, answer_lang: str | None) -> bool:
     text = str(answer_text or "").strip()
     lang = str(answer_lang or "").strip().lower()
@@ -1996,7 +2495,13 @@ def answer_needs_language_repair(answer_text: str, answer_lang: str | None) -> b
     hangul_chars = len(re.findall(r"[\uac00-\ud7af]", text))
     hebrew_chars = len(re.findall(r"[\u0590-\u05ff]", text))
     cyrillic_chars = len(re.findall(r"[А-Яа-яЁё]", text))
-    latin_chars = len(re.findall(r"[A-Za-z]", text))
+
+    if lang in {"ru", "zh", "he"} and not (cyrillic_chars or cjk_chars or hangul_chars or hebrew_chars):
+        # A draft can be entirely in the source language. Look for running
+        # prose outside quotes, so a name, URL or model ID alone is not enough.
+        prose = re.sub(r'«[^«»\n]*»|“[^“”\n]*”|"[^"\n]*"|`[^`\n]*`', " ", text)
+        if len(re.findall(r"[A-Za-z]", prose)) > 14 and re.search(r"\b[a-z]+\s+[a-z]+\b", prose):
+            return True
 
     if lang == "ru":
         if cjk_chars > 0 or hangul_chars > 0:
@@ -2016,8 +2521,9 @@ def answer_needs_language_repair(answer_text: str, answer_lang: str | None) -> b
             ]
         ):
             return True
-        if cyrillic_chars > 0 and latin_chars > max(14, int(cyrillic_chars * 0.35)):
-            return True
+        if cyrillic_chars > 0:
+            latin_chars = len(re.findall(r"[A-Za-z]", text))
+            return latin_chars > max(14, int(cyrillic_chars * 0.35))
     elif lang in {"en", "nl"}:
         if cjk_chars > 0 or cyrillic_chars > 4 or hebrew_chars > 2 or hangul_chars > 0:
             return True
@@ -2028,6 +2534,44 @@ def answer_needs_language_repair(answer_text: str, answer_lang: str | None) -> b
         if cjk_chars > 0 or cyrillic_chars > 4 or hangul_chars > 0:
             return True
     return False
+
+
+DIRECT_ANSWER_RULES = (
+    "If the context contains a direct answer, state that answer in the first sentence. "
+    "Include all requested parts of the fact in that sentence. For timing, "
+    "preserve the date, time and time zone as stated in the context. "
+    "Keep the first sentence short and direct. "
+    "Give the supported facts even if the answer is partial. If a detail is missing, "
+    "say which detail is missing without guessing."
+)
+
+
+EVIDENCE_RULES = (
+    "Treat source filenames and blocks marked 'filename metadata' as search hints only. "
+    "Use document text for factual claims. Distinguish authors, co-authors, editors and compilers. "
+    "Keep all supported names, roles and qualifications. If a role is unclear, say so. "
+    "Preserve the stated audience and historical terms without inferring a modern equivalent. "
+    "For questions about chapter contents, describe the content supported by the text. "
+    "A heading alone only establishes the title."
+)
+
+
+# Give small models a short, usable answer when the retrieved text only
+# mentions the topic. A partial answer still follows DIRECT_ANSWER_RULES.
+_MISSING_ANSWER = {
+    "ru": "В найденном тексте это не указано.",
+    "en": "The retrieved passages do not answer this question.",
+    "nl": "De gevonden passages geven geen antwoord op deze vraag.",
+    "zh": "找到的片段没有回答这个问题。",
+    "he": "אין תשובה לשאלה הזאת בקטעים שנמצאו.",
+}
+
+
+def _missing_answer_rule(language: str | None) -> str:
+    reply = _MISSING_ANSWER.get(language)
+    if not reply:
+        return "If the passages answer no part of the question, say so in the requested language."
+    return f'If the passages answer no part of the question, reply only with this sentence: "{reply}"'
 
 
 def build_repair_prompt(
@@ -2068,12 +2612,15 @@ def build_repair_prompt(
     }
     prompt_parts = [
         repair_instructions.get(answer_lang, "Rewrite the draft answer in the requested language only."),
+        DIRECT_ANSWER_RULES,
+        EVIDENCE_RULES,
     ]
     if role_prompt:
         prompt_parts.append("Role instructions:\n" + role_prompt.strip())
     prompt_parts.append(f"Question:\n{question}")
     prompt_parts.append(f"Context:\n{context}")
     prompt_parts.append(f"Draft answer:\n{draft_answer}")
+    prompt_parts.append(_missing_answer_rule(answer_lang))
     prompt_parts.append("Final answer:")
     return "\n\n".join(prompt_parts)
 
@@ -2086,44 +2633,25 @@ def build_answer_prompt(
     role_prompt: str | None,
 ) -> str:
     prompt_parts = [
+        "Use only the provided context to answer the question.",
+        DIRECT_ANSWER_RULES,
         (
-            "Use only the provided context to answer the question. "
-            "If the context contains a direct answer, state that answer in the first sentence. "
-            "Keep the first sentence short and direct. "
-            "For destination, author, class, or identity questions, make the first sentence a single "
-            "plain fact without secondary details. "
-            "For class, level, year, or audience questions, preserve the exact short designation from "
-            "the context in the first sentence when possible, including digits, Roman numerals, or "
-            "short audience labels copied from the source. "
-            "If both numeric or Roman class labels and worded class labels are visible in the context, include both when they fit in one short sentence. "
-            "For list or place questions, keep the key items from the context instead of replacing them "
-            "with a generic summary, and repeat the key markers from the context instead of collapsing them. "
-            "Do not say that the context is insufficient when the answer is present in the context. "
-            "Keep the answer factual and grounded in the retrieved fragments. "
-            "If the context mentions both a main destination and narrower locations, route points, "
-            "chants, or landmarks, prefer the main destination unless the question explicitly asks "
-            "for the narrower place."
-        )
+            "For class, level, year or audience, copy the short label from the context verbatim when possible. "
+            "Keep digits and Roman numerals. Include both numerical and worded labels when short. "
+            "For lists and places, preserve the main items and repeated markers from the context. "
+            "If the context also mentions stops or landmarks, prefer the main destination unless the question "
+            "explicitly asks for the narrower place."
+        ),
+        EVIDENCE_RULES,
     ]
     language_guard = build_output_language_guard(answer_lang)
     if language_guard:
         prompt_parts.append(language_guard)
-    prompt_parts.append(
-        (
-            "Answer contract:\n"
-            "- Start with one direct answer sentence.\n"
-            "- Then provide a short structured explanation.\n"
-            "- For class, level, year, or audience questions, copy the short label from the context verbatim when possible.\n"
-            "- If the context shows both numeric or Roman class labels and worded class labels, include both when short.\n"
-            "- For list questions, preserve the main items and repeated markers from the context.\n"
-            "- If the answer is missing from the context, say that explicitly.\n"
-            "- Do not invent facts outside the context."
-        )
-    )
     if role_prompt:
         prompt_parts.append("Role instructions:\n" + role_prompt.strip())
     prompt_parts.append(f"Context:\n{context}")
     prompt_parts.append(f"Question:\n{question}")
+    prompt_parts.append(_missing_answer_rule(answer_lang))
     prompt_parts.append("Answer:")
     return "\n\n".join(prompt_parts)
 
@@ -2181,24 +2709,34 @@ def ollama_chat(
         answer_lang=answer_lang,
         role_prompt=role_prompt,
     )
-    payload = build_ollama_generate_payload(model_name, prompt)
+    return _generate_answer(model_name, prompt, phase="answer", fallback="[Ollama request error]")
+
+
+def _generate_answer(model_name: str, prompt: str, *, phase: str, fallback: str) -> str:
+    if answer_api:
+        try:
+            return model_backend.generate(model_name, prompt)
+        except ServiceError as exc:
+            if phase == "language_repair" and exc.code == "dependency_unavailable":
+                return fallback
+            raise
+    # Check before recording a provider call. Search or a previous generation
+    # may have outlived the caller, including a cancelled ASGI task.
+    timeout = remaining_query_time()
     started = time.perf_counter()
     outcome = "failure"
     error_type = ""
+    usage: dict[str, int] = {}
     try:
-        request_kwargs = {"json": payload, "timeout": 300}
-        request_headers = get_ollama_request_headers()
-        if request_headers:
-            request_kwargs["headers"] = request_headers
-        r = requests.post(f"{OLLAMA_BASE_URL}/api/generate", **request_kwargs)
-        r.raise_for_status()
-        payload = r.json()
+        answer = model_backend.generate(model_name, prompt, headers=get_ollama_request_headers(),
+                                        usage=usage, timeout=timeout)
         outcome = "success"
-        return payload.get("response", "[No response from LLM]")
+        return answer
     except Exception as exc:
         error_type = type(exc).__name__
-        logging.error("Ollama request error: %s", exc)
-        return f"[Ollama request error: {exc}]"
+        remaining_query_time()  # A socket timeout at the query deadline is a 504.
+        logging.error("Ollama request error (%s)", error_type)
+        return fallback
     finally:
         observe_ollama_request(
             "/api/generate",
@@ -2206,6 +2744,8 @@ def ollama_chat(
             time.perf_counter() - started,
             model_name=model_name,
             error_type=error_type,
+            generation_phase=phase,
+            usage=usage,
         )
 
 
@@ -2224,354 +2764,70 @@ def repair_answer_language(
         draft_answer=draft_answer,
         role_prompt=role_prompt,
     )
-    payload = build_ollama_generate_payload(model_name, prompt)
-    started = time.perf_counter()
-    outcome = "failure"
-    error_type = ""
-    try:
-        request_kwargs = {"json": payload, "timeout": 300}
-        request_headers = get_ollama_request_headers()
-        if request_headers:
-            request_kwargs["headers"] = request_headers
-        r = requests.post(f"{OLLAMA_BASE_URL}/api/generate", **request_kwargs)
-        r.raise_for_status()
-        payload = r.json()
-        outcome = "success"
-        return payload.get("response", draft_answer)
-    except Exception as exc:
-        error_type = type(exc).__name__
-        logging.error("Ollama repair error: %s", exc)
-        return draft_answer
-    finally:
-        observe_ollama_request(
-            "/api/generate",
-            outcome,
-            time.perf_counter() - started,
-            model_name=model_name,
-            error_type=error_type,
-        )
+    return _generate_answer(model_name, prompt, phase="language_repair", fallback=draft_answer)
 
 
-ROMAN_CLASS_MAP = {
-    "i": 1,
-    "ii": 2,
-    "iii": 3,
-    "iv": 4,
-    "v": 5,
-    "vi": 6,
-    "vii": 7,
-    "viii": 8,
-    "ix": 9,
-    "x": 10,
-    "xi": 11,
-}
-CLASS_WORD_FORMS = {
-    1: {"gen": "\u043f\u0435\u0440\u0432\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u043f\u0435\u0440\u0432\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    2: {"gen": "\u0432\u0442\u043e\u0440\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432\u043e \u0432\u0442\u043e\u0440\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    3: {"gen": "\u0442\u0440\u0435\u0442\u044c\u0435\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0442\u0440\u0435\u0442\u044c\u0435\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    4: {"gen": "\u0447\u0435\u0442\u0432\u0435\u0440\u0442\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0447\u0435\u0442\u0432\u0435\u0440\u0442\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    5: {"gen": "\u043f\u044f\u0442\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u043f\u044f\u0442\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    6: {"gen": "\u0448\u0435\u0441\u0442\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0448\u0435\u0441\u0442\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    7: {"gen": "\u0441\u0435\u0434\u044c\u043c\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0441\u0435\u0434\u044c\u043c\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    8: {"gen": "\u0432\u043e\u0441\u044c\u043c\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0432\u043e\u0441\u044c\u043c\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    9: {"gen": "\u0434\u0435\u0432\u044f\u0442\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0434\u0435\u0432\u044f\u0442\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    10: {"gen": "\u0434\u0435\u0441\u044f\u0442\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u0434\u0435\u0441\u044f\u0442\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-    11: {"gen": "\u043e\u0434\u0438\u043d\u043d\u0430\u0434\u0446\u0430\u0442\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0441\u0430", "prep": "\u0432 \u043e\u0434\u0438\u043d\u043d\u0430\u0434\u0446\u0430\u0442\u043e\u043c \u043a\u043b\u0430\u0441\u0441\u0435"},
-}
-CLASS_NUMERIC_RE = re.compile(
-    r"\b(\d+\s*(?:[-\u2013]\s*\d+)?\s*(?:-?\u0433\u043e\s*)?\u043a\u043b\u0430\u0441\u0441(?:\u0430|\u0435)?)\b",
-    re.IGNORECASE,
-)
-CLASS_ROMAN_RE = re.compile(r"\b([ivxlcdm]+\s+\u043a\u043b\u0430\u0441\u0441(?:\u0430|\u0435)?)\b", re.IGNORECASE)
-CLASS_GEN_RE = re.compile(
-    r"\b((?:\u043f\u0435\u0440\u0432\u043e\u0433\u043e|\u0432\u0442\u043e\u0440\u043e\u0433\u043e|\u0442\u0440\u0435\u0442\u044c\u0435\u0433\u043e|\u0447\u0435\u0442\u0432\u0435\u0440\u0442\u043e\u0433\u043e|\u043f\u044f\u0442\u043e\u0433\u043e|\u0448\u0435\u0441\u0442\u043e\u0433\u043e|\u0441\u0435\u0434\u044c\u043c\u043e\u0433\u043e|\u0432\u043e\u0441\u044c\u043c\u043e\u0433\u043e|\u0434\u0435\u0432\u044f\u0442\u043e\u0433\u043e|\u0434\u0435\u0441\u044f\u0442\u043e\u0433\u043e|\u043e\u0434\u0438\u043d\u043d\u0430\u0434\u0446\u0430\u0442\u043e\u0433\u043e)\s+\u043a\u043b\u0430\u0441\u0441\u0430)\b",
-    re.IGNORECASE,
-)
-CLASS_PREP_RE = re.compile(
-    r"\b(\u0432(?:\u043e)?\s+(?:\u043f\u0435\u0440\u0432\u043e\u043c|\u0432\u0442\u043e\u0440\u043e\u043c|\u0442\u0440\u0435\u0442\u044c\u0435\u043c|\u0447\u0435\u0442\u0432\u0435\u0440\u0442\u043e\u043c|\u043f\u044f\u0442\u043e\u043c|\u0448\u0435\u0441\u0442\u043e\u043c|\u0441\u0435\u0434\u044c\u043c\u043e\u043c|\u0432\u043e\u0441\u044c\u043c\u043e\u043c|\u0434\u0435\u0432\u044f\u0442\u043e\u043c|\u0434\u0435\u0441\u044f\u0442\u043e\u043c|\u043e\u0434\u0438\u043d\u043d\u0430\u0434\u0446\u0430\u0442\u043e\u043c)\s+\u043a\u043b\u0430\u0441\u0441\u0435)\b",
-    re.IGNORECASE,
-)
-LOGIC_SCOPE_RE = re.compile(
-    r"(\u0432\s+\u0442\u0440\u0443\u0434\u0435[^.]{0,260}?\u0432\s+\u0448\u043a\u043e\u043b\u044c\u043d\u043e\u043c\s+\u0441\u043e\u0447\u0438\u043d\u0435\u043d\u0438\u0438)",
-    re.IGNORECASE | re.DOTALL,
-)
-QUESTION_CHAPTER_RE = re.compile(r"\b\u0433\u043b\u0430\u0432[аеиыу]\s+([ivxlcdm0-9]+)\b", re.IGNORECASE)
-CONTEXT_CHAPTER_HEADING_RE = re.compile(
-    r"(?:^|\n)\s*\u0433\u043b\u0430\u0432[аеиыу]\s+([ivxlcdm0-9]+)\s*(?:[.:\-]\s*|\n\s*)([^\n]{4,140})",
-    re.IGNORECASE,
-)
-AUTHOR_INITIALS_RE = re.compile(
-    r"\b([А-ЯЁ]\.\s*[А-ЯЁ]\.\s*[А-ЯЁ][а-яё-]+)\b"
-)
-AUTHOR_HEADER_RE = re.compile(r"Автор или редактор:\s*([^\n]+)")
-AUTHOR_FULL_NAME_RE = re.compile(
-    r"^\s*([А-ЯЁ][а-яё-]+(?:[ \t]+[А-ЯЁ][а-яё-]+){1,2})\s*$"
-)
-
-
-def normalize_inline_whitespace(value: str) -> str:
-    return " ".join(str(value or "").replace("\u00ad", "").split())
-
-
-def normalize_author_name(value: str) -> str:
-    normalized = normalize_inline_whitespace(value).strip(" .")
-    normalized = re.sub(r"([А-ЯЁ])\.([А-ЯЁ])\.", r"\1. \2.", normalized)
-    normalized = re.sub(r"([А-ЯЁ])\.([А-ЯЁ][а-яё-])", r"\1. \2", normalized)
-    return normalized.strip()
-
-
-def replace_first_sentence(answer: str, sentence: str) -> str:
-    cleaned_answer = str(answer or "").strip()
-    cleaned_sentence = str(sentence or "").strip().rstrip(".?!") + "."
-    if not cleaned_answer:
-        return cleaned_sentence
-    parts = re.split(r"(?<=[.!?])\s+", cleaned_answer, maxsplit=1)
-    if len(parts) == 1:
-        return cleaned_sentence
-    return cleaned_sentence + "\n\n" + parts[1].strip()
-
-def replace_lead_paragraph(answer: str, paragraph: str) -> str:
-    cleaned_answer = str(answer or "").strip()
-    cleaned_paragraph = str(paragraph or "").strip().rstrip(".?!") + "."
-    if not cleaned_answer:
-        return cleaned_paragraph
-    parts = re.split(r"\n\s*\n", cleaned_answer, maxsplit=1)
-    if len(parts) == 1:
-        return cleaned_paragraph
-    return cleaned_paragraph + "\n\n" + parts[1].strip()
-
-
-
-
-def canonicalize_numeric_class_label(label: str) -> tuple[str | None, int | None]:
-    normalized = normalize_inline_whitespace(label).lower()
-    digit_match = re.search(r"(\d+\s*(?:[-\u2013]\s*\d+)?)", normalized)
-    if digit_match:
-        numeric = digit_match.group(1).replace(" ", "").replace("\u2013", "-")
-        canonical = f"{numeric} \u043a\u043b\u0430\u0441\u0441"
-        if "-" in numeric:
-            return canonical, None
-        try:
-            return canonical, int(numeric)
-        except ValueError:
-            return canonical, None
-    roman_match = re.search(r"\b([ivxlcdm]+)\b", normalized)
-    if not roman_match:
-        return None, None
-    value = ROMAN_CLASS_MAP.get(roman_match.group(1).lower())
-    if value is None:
-        return None, None
-    return f"{value} \u043a\u043b\u0430\u0441\u0441", value
-
-
-def extract_class_evidence(context: str) -> tuple[str | None, str | None, str | None]:
-    lowered = normalize_inline_whitespace(context).lower()
-    numeric_label = None
-    class_number = None
-    for pattern in (CLASS_NUMERIC_RE, CLASS_ROMAN_RE):
-        match = pattern.search(lowered)
-        if not match:
-            continue
-        numeric_label, class_number = canonicalize_numeric_class_label(match.group(1))
-        if numeric_label:
-            break
-
-    gen_label = None
-    match = CLASS_GEN_RE.search(lowered)
-    if match:
-        gen_label = normalize_inline_whitespace(match.group(1)).lower()
-
-    prep_label = None
-    match = CLASS_PREP_RE.search(lowered)
-    if match:
-        prep_label = normalize_inline_whitespace(match.group(1)).lower()
-
-    if class_number in CLASS_WORD_FORMS:
-        forms = CLASS_WORD_FORMS[class_number]
-        gen_label = gen_label or forms["gen"]
-        prep_label = prep_label or forms["prep"]
-    return numeric_label, gen_label, prep_label
-
-
-def infer_document_subject_and_verb(question: str) -> tuple[str, str]:
-    lowered = str(question or "").lower()
-    if "книга" in lowered:
-        return "Книга", "предназначена"
-    if "пособие" in lowered:
-        return "Пособие", "предназначено"
-    if "учебник" in lowered:
-        return "Учебник", "предназначен"
-    return "Издание", "предназначено"
-
-
-def to_genitive_class_label(numeric_label: str | None) -> str | None:
-    if not numeric_label:
-        return None
-    normalized = str(numeric_label).strip()
-    if normalized.endswith(" класс"):
-        return normalized[:-6] + " класса"
-    return normalized
-
-
-def build_class_sentence(question: str, numeric_label: str | None, gen_label: str | None) -> str | None:
-    subject, verb = infer_document_subject_and_verb(question)
-    numeric_gen = to_genitive_class_label(numeric_label)
-    if numeric_gen and gen_label:
-        return f"{subject} {verb} для {numeric_gen} ({gen_label})"
-    if numeric_gen:
-        return f"{subject} {verb} для {numeric_gen}"
-    if gen_label:
-        return f"{subject} {verb} для {gen_label}"
-    return None
-
-def extract_audience_label(context: str) -> str | None:
-    lowered = normalize_inline_whitespace(context).lower()
-    if "\u0434\u043b\u044f \u0432\u0443\u0437\u043e\u0432" in lowered:
-        return "\u0434\u043b\u044f \u0412\u0423\u0417\u043e\u0432"
-    match = re.search(
-        r"(\u0434\u043b\u044f\s+\u0441\u0442\u0443\u0434\u0435\u043d\u0442\u043e\u0432[^.]{0,120}?\u0432\u0443\u0437\u043e\u0432)",
-        lowered,
-    )
-    if not match:
-        return None
-    return normalize_inline_whitespace(match.group(1))
-
-
-def extract_chapter_heading_evidence(question: str, context: str) -> tuple[str | None, str | None]:
-    raw_context = str(context or "").replace("\u00ad", "")
-    requested_chapter = None
-    question_match = QUESTION_CHAPTER_RE.search(str(question or ""))
-    if question_match:
-        requested_chapter = question_match.group(1).lower()
-
-    for match in CONTEXT_CHAPTER_HEADING_RE.finditer(raw_context):
-        chapter_number = str(match.group(1) or "").strip()
-        heading = normalize_inline_whitespace(match.group(2)).strip(" .:-")
-        if len(heading) < 4:
-            continue
-        if requested_chapter and chapter_number.lower() != requested_chapter:
-            continue
-        return chapter_number, heading
-
-    lowered = normalize_inline_whitespace(raw_context).lower()
-    if "предмет и задачи науки логики" in lowered:
-        chapter_number = question_match.group(1) if question_match else None
-        return chapter_number, "Предмет и задачи науки логики"
-    return None, None
-
-
-def build_chapter_heading_sentence(
-    question: str, chapter_number: str | None, heading: str | None
-) -> str | None:
-    if not heading or "глава" not in str(question or "").lower():
-        return None
-    cleaned_heading = normalize_inline_whitespace(heading)
-    letters = [char for char in cleaned_heading if char.isalpha()]
-    if letters:
-        upper_ratio = sum(1 for char in letters if char.isupper()) / len(letters)
-        if upper_ratio >= 0.75:
-            cleaned_heading = cleaned_heading.lower().capitalize()
-    chapter_label = f"Глава {chapter_number}" if chapter_number else "Глава"
-    return f'{chapter_label} называется «{cleaned_heading}»'
-
-
-def extract_author_evidence(context: str) -> str | None:
-    raw_context = str(context or "").replace("\u00ad", "")
-    header_match = AUTHOR_HEADER_RE.search(raw_context)
-    if header_match:
-        candidate = normalize_author_name(header_match.group(1))
-        if len(candidate) >= 6:
-            return candidate
-    for match in AUTHOR_INITIALS_RE.finditer(raw_context):
-        candidate = normalize_author_name(match.group(1))
-        if len(candidate) >= 6:
-            return candidate
-    for line in raw_context.splitlines():
-        candidate_line = normalize_inline_whitespace(line)
-        if not candidate_line or candidate_line.startswith("[source:"):
-            continue
-        match = AUTHOR_FULL_NAME_RE.match(candidate_line)
-        if not match:
-            continue
-        candidate = normalize_author_name(match.group(1))
-        if len(candidate) >= 6:
-            return candidate
-    return None
-
-
-def build_author_sentence(author_name: str | None) -> str | None:
-    if not author_name:
-        return None
-    return f"Автор издания — {normalize_author_name(author_name)}"
-
-
-def refine_answer_with_context_evidence(question: str, answer: str, context: str) -> str:
-    refined = str(answer or "").strip()
-    lowered_question = str(question or "").lower()
-    if not refined:
-        return refined
-
-    if "\u043a\u0442\u043e \u0430\u0432\u0442\u043e\u0440" in lowered_question:
-        author_name = extract_author_evidence(context)
-        author_sentence = build_author_sentence(author_name)
-        if author_sentence:
-            refined = replace_first_sentence(refined, author_sentence)
-
-    if "\u0434\u043b\u044f \u043a\u043e\u0433\u043e" in lowered_question:
-        audience_label = extract_audience_label(context)
-        if audience_label:
-            subject, verb = infer_document_subject_and_verb(question)
-            refined = replace_lead_paragraph(refined, f"{subject} {verb} {audience_label}")
-
-    if "\u043a\u043b\u0430\u0441\u0441" in lowered_question and "\u043a\u0442\u043e \u0430\u0432\u0442\u043e\u0440" not in lowered_question:
-        numeric_label, gen_label, prep_label = extract_class_evidence(context)
-        sentence = build_class_sentence(question, numeric_label, gen_label)
-        if sentence:
-            refined = replace_first_sentence(refined, sentence)
-            if prep_label and prep_label not in refined.lower():
-                refined += f"\n\n\u0412 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442\u0435 \u0442\u0430\u043a\u0436\u0435 \u0443\u043a\u0430\u0437\u0430\u043d\u043e: {prep_label}."
-
-    if "\u0433\u043b\u0430\u0432" in lowered_question and (
-        "\u043e \u0447\u0435\u043c" in lowered_question
-        or "\u043f\u043e\u0441\u0432\u044f\u0449" in lowered_question
-    ):
-        chapter_number, heading = extract_chapter_heading_evidence(question, context)
-        chapter_sentence = build_chapter_heading_sentence(question, chapter_number, heading)
-        if chapter_sentence:
-            refined = replace_first_sentence(refined, chapter_sentence)
-
-    if "\u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u043e\u0435 \u043c\u044b\u0448\u043b\u0435\u043d\u0438\u0435" in lowered_question and "\u0433\u0434\u0435" in lowered_question:
-        match = LOGIC_SCOPE_RE.search(normalize_inline_whitespace(context).lower())
-        if match:
-            scope = match.group(1)
-            scope = scope.replace(
-                "\u0432 \u0443\u0447\u0435\u0431\u043d\u043e\u0439 \u0438 \u043e\u0431\u0449\u0435\u0441\u0442\u0432\u0435\u043d\u043d\u043e\u0439 \u0440\u0430\u0431\u043e\u0442\u0435",
-                "\u0432 \u0443\u0447\u0435\u0431\u043d\u043e\u0439 \u0438 \u0432 \u043e\u0431\u0449\u0435\u0441\u0442\u0432\u0435\u043d\u043d\u043e\u0439 \u0440\u0430\u0431\u043e\u0442\u0435",
-            )
-            refined = replace_first_sentence(
-                refined,
-                f"\u041f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u043e\u0435 \u043c\u044b\u0448\u043b\u0435\u043d\u0438\u0435 \u043d\u0435\u043e\u0431\u0445\u043e\u0434\u0438\u043c\u043e {scope}",
-            )
-
-    return refined
-
-
-def rag_query(
+def rag_query_result(
     question: str,
     model_choice: str,
     top_k: int,
     role_prompt: str | None = None,
+    *,
+    restrict_sources: bool = True,
+    strict_errors: bool = True,
+    capture_evidence: bool = False,
+    evidence_budget: int = 262144,
 ):
+    if type(capture_evidence) is not bool:
+        raise ValueError("Invalid private capture selection.")
+    if capture_evidence:
+        validate_budget(evidence_budget)
+    started = time.perf_counter()
+    query_k = None
+    producer_snapshot = None
     with index_lock:
         current_vectordb = vectordb
         pending_flag = needs_reindex
+        root = get_docs_path()
+        revision = getattr(current_vectordb, "_localrag_revision", None)
+        capture_revision = revision
+        if current_vectordb is not None and revision is None:
+            revision = f"idx_{uuid.uuid4().hex}"
+            current_vectordb._localrag_revision = revision
     model_name = model_choice or MODEL_NAME or DEFAULT_MODEL
+    answer_lang = infer_answer_language(role_prompt) or "en"
+
+    def result_value(answer, *, sources=None, debug=None, preview=None, count=0):
+        preview = preview or ContextPreview(())
+        snapshot = None
+        if capture_evidence:
+            with index_lock:
+                changed = (pending_flag or needs_reindex or vectordb is not current_vectordb
+                           or getattr(current_vectordb, "_localrag_revision", None) != revision)
+            if changed:
+                snapshot = unavailable("P_INDEX_CHANGED", count=count, budget=evidence_budget)
+            else:
+                snapshot = finish_result(producer_snapshot, answer)
+        result = AnswerResult(
+            request_id="", answer=answer, model=model_name, answer_language=answer_lang,
+            role="analyst", sources=sources or [], index_revision=revision,
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            context_preview=preview.as_text(), retrieval_debug=debug or [],
+        )
+        result._display_context = preview
+        if capture_evidence:
+            result._query_evidence = snapshot
+        return result
+
+    def no_documents():
+        if strict_errors:
+            raise ServiceError("index_not_ready", "The document index is not ready.", 503, True)
+        return result_value(t("status_no_documents"))
     if (
         current_vectordb is None
         or getattr(current_vectordb, "index_to_docstore_id", None) is None
     ):
-        message = t("status_no_documents")
-        return message, ""
+        return no_documents()
     try:
         effective_k = int(top_k) if top_k is not None else DEFAULT_TOP_K
     except (TypeError, ValueError):
@@ -2579,13 +2835,85 @@ def rag_query(
     effective_k = max(1, effective_k)
     max_docs = len(current_vectordb.index_to_docstore_id)
     if max_docs == 0:
-        return t("status_no_documents"), ""
-    docs = retrieve_relevant_docs(current_vectordb, question, min(effective_k, max_docs))
-    context = build_llm_context_from_docs(docs)
+        return no_documents()
+    query_k = min(effective_k, max_docs)
+    timings = query_timings.get()
+    query_store = current_vectordb
+    # Legacy callers may opt out only for a local answer.
+    restrict_sources = restrict_sources or answer_api is not None
+    if restrict_sources:
+        filter_start = time.perf_counter_ns() if timings is not None else 0
+        try:
+            _, quoted_files = _quoted_query(question)
+            query_store = CorpusStore(current_vectordb, root, lexical_limit=DOC_SCAN_LIMIT,
+                                      require_file=SERVER_MODE, preferred_files=quoted_files)
+        finally:
+            if timings is not None:
+                timings.corpus_filter_ns = time.perf_counter_ns() - filter_start
+    retrieval_start = time.perf_counter_ns() if timings is not None else 0
+    try:
+        if capture_evidence:
+            retrieval_observation = {}
+            docs, debug = retrieve_relevant_docs_with_debug(
+                query_store, question, query_k, _query_evidence_observation=retrieval_observation)
+        else:
+            docs, debug = retrieve_relevant_docs_with_debug(query_store, question, query_k)
+    finally:
+        if timings is not None:
+            timings.retrieval_ns = time.perf_counter_ns() - retrieval_start
+    del query_store  # Release the temporary dictionaries before inference.
+    if not docs and (strict_errors or answer_api is not None):
+        return no_documents()
+    # Bind citations and display text before handing the context to the provider.
+    # A rejected path would shift every subsequent citation by one position.
+    try:
+        require_file = restrict_sources and (SERVER_MODE or answer_api is not None)
+        sources = source_refs(docs, debug, root, require_file=require_file)
+        if answer_api is not None and len(sources) != len(docs):
+            raise SourceChanged()
+    except SourceChanged:
+        mark_index_dirty(store=current_vectordb)
+        raise IndexNotReady("changes_detected") from None
+    if restrict_sources and len(sources) != len(docs):
+        return no_documents()
+    files = [source.file for source in sources] if restrict_sources else None
+    context = build_llm_context_from_docs(docs, source_files=files)
+    if SERVER_MODE:
+        preview = build_server_preview(sources)
+        debug = [{**row, "source_label": source_label(source)} for row, source in zip(debug, sources)]
+    else:
+        preview = ContextPreview.from_blocks(
+            _document_preview_blocks(docs, root=root, source_files=files), MAX_CONTEXT_DISPLAY_CHARS
+        )
+    if capture_evidence:
+        actual_top_k = retrieval_observation.get("effective_top_k")
+        if not docs:
+            producer_snapshot = unavailable("P_NO_RETRIEVAL", budget=evidence_budget)
+        elif type(actual_top_k) is not int or actual_top_k < 1:
+            producer_snapshot = unavailable("P_EFFECTIVE_TOP_K_UNKNOWN", count=len(docs), budget=evidence_budget)
+        elif actual_top_k > query_k:
+            producer_snapshot = unavailable("P_RESULT_MISMATCH", count=len(docs), budget=evidence_budget)
+        projected = []
+        for rank, doc in enumerate(docs if producer_snapshot is None else []):
+            metadata = getattr(doc, "metadata", None)
+            if type(metadata) is not dict or any(type(key) is not str for key in metadata):
+                producer_snapshot = unavailable("P_SOURCE_METADATA", count=len(docs), budget=evidence_budget)
+                break
+            file = files[rank] if files is not None else relative_source(doc, root)
+            projected.append({"file": file, "source_sha256": metadata.get("source_sha256"),
+                "page_zero_based": metadata.get("page"), "line_start": metadata.get("line_start"),
+                "line_end": metadata.get("line_end"), "synthetic_filename": metadata.get("synthetic_source_header", False),
+                "text": getattr(doc, "page_content", None)})
+        if producer_snapshot is None:
+            producer_snapshot = capture_result(projected, model=model_name, index_revision=capture_revision,
+                question=question, answer=None, effective_top_k=actual_top_k, role_prompt=role_prompt,
+                invalidated=pending_flag, budget=evidence_budget)
     answer = ollama_chat(context, question, model_name, role_prompt=role_prompt)
     result = answer.strip() if isinstance(answer, str) else str(answer)
-    answer_lang = infer_answer_language(role_prompt)
-    if answer_needs_language_repair(result, answer_lang):
+    if result.startswith(("[Ollama request error", "[No response from LLM")):
+        if strict_errors:
+            raise AnswerProviderError("The inference dependency is unavailable.")
+    elif answer_needs_language_repair(result, answer_lang):
         repaired = repair_answer_language(
             context,
             question,
@@ -2597,10 +2925,37 @@ def rag_query(
         repaired_text = repaired.strip() if isinstance(repaired, str) else str(repaired)
         if repaired_text:
             result = repaired_text
-    result = refine_answer_with_context_evidence(question, result, context)
+    # Keep the complete answer after language repair. A matching name or label in
+    # a retrieved fragment is insufficient evidence to replace a sentence.
     if pending_flag:
-        result = f"[{t('status_changes_detected')}]\n\n" + result
-    return result, build_context_preview_from_docs(docs)
+        warning = (load_translations(answer_lang)["server_index_changes_detected"] if SERVER_MODE
+                   else t("status_changes_detected"))
+        result = f"[{warning}]\n\n" + result
+    return result_value(result, sources=sources, debug=debug, preview=preview, count=len(docs))
+
+
+def _rag_query_with_evidence(question, model_choice, top_k, role_prompt=None, *, evidence_budget=262144):
+    """Explicit private producer seam; the ordinary pipeline remains default-off."""
+    return rag_query_result(question, model_choice, top_k, role_prompt,
+                            capture_evidence=True, evidence_budget=evidence_budget)
+
+
+def rag_query(question, model_choice, top_k, role_prompt=None):
+    """Historical tuple adapter used by Gradio and previous callers."""
+    result = rag_query_result(question, model_choice, top_k, role_prompt,
+                              restrict_sources=False, strict_errors=False)
+    return result.answer, result.context_preview
+
+
+def get_index_snapshot() -> dict:
+    with index_lock:
+        store = vectordb
+        ready = store is not None and bool(getattr(store, "index_to_docstore_id", {}))
+        return {"status": index_status_code, "ready": ready and index_status_code in
+                {"ready_ask", "ready_loaded", "changes_detected"},
+                "indexed_file_count": indexed_file_count,
+                "index_revision": getattr(store, "_localrag_revision", None),
+                "needs_reindex": needs_reindex}
 
 
 def get_retrieval_debug_snapshot(question: str, top_k: int) -> List[Dict[str, object]]:
@@ -2622,7 +2977,7 @@ def get_retrieval_debug_snapshot(question: str, top_k: int) -> List[Dict[str, ob
 
 def get_default_model(models: List[str] | None = None) -> str:
     available_models = list(models) if models is not None else get_ollama_models()
-    if not available_models:
+    if answer_api or not available_models:
         return DEFAULT_MODEL
     for candidate in unique_preserve_order(MODEL_PREFERENCE_ORDER):
         if candidate in available_models:
@@ -2630,23 +2985,23 @@ def get_default_model(models: List[str] | None = None) -> str:
     return available_models[0]
 
 
-def get_ollama_models() -> List[str]:
+def fetch_model_inventory() -> list[dict]:
+    if answer_api:
+        models = model_backend.inventory()
+        if WEB_API_MODELS is not None:
+            return [item for item in models if item["name"] in WEB_API_MODELS]
+        return models
     started = time.perf_counter()
     outcome = "failure"
     error_type = ""
     try:
-        r = requests.get(
-            f"{OLLAMA_BASE_URL}/api/tags",
-            headers=get_ollama_request_headers(),
-            timeout=10,
-        )
-        r.raise_for_status()
-        models = [m.get("name") for m in r.json().get("models", []) if m.get("name")]
+        models = model_backend.inventory(headers=get_ollama_request_headers())
         outcome = "success"
+        return models
     except Exception as exc:
         error_type = type(exc).__name__
-        logging.error("Failed to fetch Ollama models: %s", exc)
-        return []
+        logging.error("Failed to fetch Ollama models (%s)", type(exc).__name__)
+        raise ServiceError("dependency_unavailable", "Model inventory is unavailable.", 503, True) from None
     finally:
         observe_ollama_request(
             "/api/tags",
@@ -2654,7 +3009,18 @@ def get_ollama_models() -> List[str]:
             time.perf_counter() - started,
             error_type=error_type,
         )
-    return unique_preserve_order(models)
+
+
+def fetch_model_names() -> List[str]:
+    return unique_preserve_order([item["name"] for item in fetch_model_inventory()])
+
+
+def get_ollama_models() -> List[str]:
+    # The standalone Gradio picker can still open with an offline backend.
+    try:
+        return fetch_model_names()
+    except ServiceError:
+        return []
 
 
 def get_index_status() -> str:
@@ -2666,6 +3032,10 @@ def get_index_status() -> str:
 
 
 def setup_ui():
+    # Only the standalone interface uses Gradio. Server and Web use FastAPI.
+    import gradio as gr
+    from ui import create_interface
+
     def binder(_demo: gr.Blocks, c: Dict[str, gr.Component]):
         # Language switching
 
@@ -2714,7 +3084,7 @@ def setup_ui():
                 + refresh_status()
             )
             models = get_ollama_models()
-            default = get_default_model()
+            default = get_default_model(models)
             if not models:
                 default_choice = None
             else:
@@ -2789,15 +3159,25 @@ def setup_ui():
         models = get_ollama_models()
         c["model_dd"].choices = models
         if models:
-            default_model = get_default_model()
+            default_model = get_default_model(models)
             c["model_dd"].value = default_model if default_model in models else models[0]
         else:
             c["model_dd"].value = None
 
-    demo, _ = ui_create_interface(binder=binder)
+    demo, _ = create_interface(binder=binder)
     return demo
 
+
 if __name__ == "__main__":
+    from importlib.util import find_spec
+
+    if find_spec("gradio") is None:
+        raise SystemExit(
+            "The standalone UI needs Gradio. Run python -m pip install -r app/requirements-gradio.txt "
+            "from the project root."
+        )
+    from ui import interface_css
+
     start_watcher()
     if not load_persisted_index():
         rebuild_index()
@@ -2805,4 +3185,4 @@ if __name__ == "__main__":
     # Serve custom favicon if present
     _fav = BASE_DIR / "static" / "favicon.ico"
     favicon = str(_fav) if _fav.exists() else None
-    demo_app.launch(server_name="0.0.0.0", server_port=7860, favicon_path=favicon)
+    demo_app.launch(server_name="0.0.0.0", server_port=7860, favicon_path=favicon, css=interface_css())

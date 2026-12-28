@@ -1,0 +1,22 @@
+# Optional NVIDIA override. Base server Compose runs on CPU.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  localrag:
+    image: localrag-server-gpu:${LOCALRAG_IMAGE_TAG:-0.11.0}
+    build:
+      args:
+        LOCALRAG_TORCH: default
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

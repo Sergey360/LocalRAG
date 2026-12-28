@@ -1,0 +1,113 @@
+name: localrag-server
+
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_TAG:-0.40.26}
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    cpus: ${OLLAMA_CPUS:-4}
+    mem_limit: ${OLLAMA_MEMORY:-12g}
+    networks: [backend]
+
+  localrag:
+    image: localrag-server:${LOCALRAG_IMAGE_TAG:-0.11.0}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: server
+      args:
+        LOCALRAG_TORCH: cpu
+        LOCALRAG_PDF_OCR: "${LOCALRAG_PDF_OCR:-0}"
+    restart: unless-stopped
+    command: ["localrag", "serve", "--mode", "${LOCALRAG_MODE:-server}", "--host", "0.0.0.0", "--port", "7860"]
+    stop_grace_period: ${LOCALRAG_STOP_GRACE_PERIOD:-360s}
+    ports:
+      - "${LOCALRAG_BIND_ADDRESS:-127.0.0.1}:${LOCALRAG_PORT:-7860}:7860"
+    environment:
+      LOCALRAG_MODE: ${LOCALRAG_MODE:-server}
+      LOCALRAG_UI_ENABLED: ${LOCALRAG_UI_ENABLED:-0}
+      LOCALRAG_AUTH_ENABLED: "1"
+      LOCALRAG_ADMIN_ENABLED: ${LOCALRAG_ADMIN_ENABLED:-1}
+      LOCALRAG_DOCS_ENABLED: ${LOCALRAG_DOCS_ENABLED:-0}
+      LOCALRAG_METRICS_ENABLED: ${LOCALRAG_METRICS_ENABLED:-0}
+      LOCALRAG_API_KEYS_FILE: /run/secrets/localrag_api_keys
+      LOCALRAG_DOCS_ROOT: /data/documents
+      # The container path stays fixed when the operator switches folders.
+      LOCALRAG_CORPUS_BIND: &documents_path ${LOCALRAG_DOCUMENTS_PATH:-./files}
+      DOCS_PATH: /data/documents
+      PDF_PATH: /data/documents
+      INDEX_PATH: /data/vectorstore
+      HF_HOME: /data/hf_cache
+      LOCALRAG_PDF_OCR: ${LOCALRAG_PDF_OCR:-0}
+      OLLAMA_BASE_URL: http://ollama:11434
+      LOCALRAG_ANSWER_API_BASE_URL: ${LOCALRAG_ANSWER_API_BASE_URL:-}
+      LOCALRAG_ANSWER_API_KEY: ${LOCALRAG_ANSWER_API_KEY:-}
+      LOCALRAG_EMBEDDING_API_BASE_URL: ${LOCALRAG_EMBEDDING_API_BASE_URL:-}
+      LOCALRAG_EMBEDDING_API_KEY: ${LOCALRAG_EMBEDDING_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.5:9b}
+      EMBED_MODEL: ${EMBED_MODEL:-intfloat/multilingual-e5-large}
+      # Only an absent allowlist inherits the default. An empty list must fail validation.
+      LOCALRAG_ALLOWED_MODELS: ${LOCALRAG_ALLOWED_MODELS-${LLM_MODEL:-qwen3.5:9b}}
+      LOCALRAG_MAX_BODY_BYTES: ${LOCALRAG_MAX_BODY_BYTES-65536}
+      LOCALRAG_MAX_QUESTION_CHARS: ${LOCALRAG_MAX_QUESTION_CHARS-8000}
+      LOCALRAG_MAX_TOP_K: ${LOCALRAG_MAX_TOP_K-50}
+      LOCALRAG_MAX_QUEUE_SIZE: ${LOCALRAG_MAX_QUEUE_SIZE:-8}
+      LOCALRAG_MAX_CONCURRENT_QUERIES: "1"
+      LOCALRAG_QUERY_TIMEOUT_SECONDS: ${LOCALRAG_QUERY_TIMEOUT_SECONDS:-300}
+    volumes:
+      - type: bind
+        source: *documents_path
+        target: /data/documents
+        read_only: true
+        bind:
+          create_host_path: false
+      - vectorstore:/data/vectorstore
+      - hf_cache:/data/hf_cache
+      - profile:/data/profile
+      - logs:/data/logs
+      - home:/data/home
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    secrets:
+      - source: localrag_api_keys
+        target: localrag_api_keys
+        mode: 0440
+    # POSIX staging is independent of host bind-mount permission emulation.
+    tmpfs:
+      - /run/localrag:rw,noexec,nosuid,nodev,size=1m,mode=0700
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health/ready', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 5
+    cpus: ${LOCALRAG_CPUS:-4}
+    mem_limit: ${LOCALRAG_MEMORY:-8g}
+    networks: [backend]
+
+secrets:
+  localrag_api_keys:
+    file: ${LOCALRAG_KEYS_PATH:-./secrets/localrag-api-keys.json}
+
+volumes:
+  ollama_data:
+  vectorstore:
+  hf_cache:
+  profile:
+  logs:
+  home:
+
+networks:
+  backend:
+    driver: bridge

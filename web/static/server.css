@@ -1,0 +1,40 @@
+#query-fields {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.debug-toggle {
+  display: flex;
+  gap: 10px;
+  min-height: 46px;
+  align-items: center;
+  align-self: end;
+  cursor: pointer;
+}
+
+.debug-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand);
+}
+
+#topk[aria-invalid="true"] {
+  border-color: var(--err);
+  outline-color: var(--err);
+}
+
+#topk-error {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.failed { color: var(--err); }
+
+#request-status:not(:empty) { display: inline-block; }
+
+.request-state {
+  color: var(--muted);
+  font-size: 14px;
+}

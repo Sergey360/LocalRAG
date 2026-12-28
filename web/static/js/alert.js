@@ -6,7 +6,7 @@
 
     function clearAlert() {
         if (alertBlock) {
-            alertBlock.innerHTML = '';
+            alertBlock.replaceChildren();
         }
     }
 
@@ -14,9 +14,13 @@
         if (!alertBlock) {
             return;
         }
-        alertBlock.innerHTML = `<div class="alert alert-${type}" role="status">${message}</div>`;
+        const notice = document.createElement('div');
+        notice.className = 'alert alert-' + type;
+        notice.setAttribute('role', 'status');
+        notice.textContent = message;
+        alertBlock.replaceChildren(notice);
         if (timeout > 0) {
-            setTimeout(clearAlert, timeout);
+            setTimeout(() => notice.remove(), timeout);
         }
     }
 
@@ -57,7 +61,7 @@
     // htmx global events for loader UX
     if (window.htmx) {
         document.body.addEventListener('htmx:beforeRequest', function (evt) {
-            showLoader();
+            if (!['ask-form', 'status-card', 'reindex-btn'].includes(evt.detail.elt.id)) showLoader();
         });
         document.body.addEventListener('htmx:afterSwap', function () {
             hideLoader();
@@ -67,7 +71,12 @@
         });
         document.body.addEventListener('htmx:responseError', function (evt) {
             hideLoader();
-            showAlert('Server error', 'error', 5000);
+            const target = evt.detail.target;
+            if (target && (['ask-response', 'status-card', 'reindex-btn'].includes(target.id) ||
+                    (target.id === 'model' && target.disabled))) {
+                return; // The form shows a localized failure next to the affected field.
+            }
+            showAlert(document.getElementById('app').dataset.requestFailed, 'error', 5000);
         });
     }
 })();

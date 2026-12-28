@@ -1,2 +1,6 @@
 *.sh text eol=lf
 *.bat text eol=crlf
+/eval/benchmarks/rag_eval_extended.v2.json text eol=lf
+/eval/benchmarks/rag_eval_extended.v2.manifest.json text eol=lf
+/eval/benchmarks/rag_eval_extended.v3.json text eol=lf
+/eval/benchmarks/rag_eval_extended.v3.manifest.json text eol=lf

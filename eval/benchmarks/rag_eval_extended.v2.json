@@ -1,0 +1,758 @@
+{
+  "schema_version": "localrag.benchmark.v2",
+  "benchmark_id": "rag_eval_extended",
+  "version": "2.0.0",
+  "matcher_version": "localrag.facts.v1",
+  "cases": [
+    {
+      "id": "RAG-001",
+      "question": "Кто автор произведения \"Айболит\"?",
+      "expected_source": "Айболит.txt",
+      "expected_sources": [
+        "Айболит.txt"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "Корней Чуковский"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Автор указан перед названием: Корней Чуковский."
+    },
+    {
+      "id": "RAG-002",
+      "question": "Куда поехал Айболит?",
+      "expected_source": "Айболит.txt",
+      "expected_sources": [
+        "Айболит.txt"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "Африку"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Главное место назначения и прибытия - Африка. Транспортные эпизоды относятся к разным действующим лицам."
+    },
+    {
+      "id": "RAG-003",
+      "question": "Кто привёз Айболиту телеграмму?",
+      "expected_source": "Айболит.txt",
+      "expected_sources": [
+        "Айболит.txt"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "шакал"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          },
+          {
+            "id": "fact-2",
+            "any_of": [
+              "Гиппопотама"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Доставщик - шакал; отправитель - Гиппопотам. Не смешивать роли."
+    },
+    {
+      "id": "RAG-004",
+      "question": "Для какого класса предназначен учебник «Алгебра и начала анализа»?",
+      "expected_source": "Алгебра и начала анализа. 10 -11 класс. (А.Н. Колмогоров. 1990 год).pdf",
+      "expected_sources": [
+        "Алгебра и начала анализа. 10 -11 класс. (А.Н. Колмогоров. 1990 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "10"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          },
+          {
+            "id": "fact-2",
+            "any_of": [
+              "11"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Учебник предназначен для 10-11 классов средней школы."
+    },
+    {
+      "id": "RAG-005",
+      "question": "Кто автор учебника «Алгебра и начала анализа»?",
+      "expected_source": "Алгебра и начала анализа. 10 -11 класс. (А.Н. Колмогоров. 1990 год).pdf",
+      "expected_sources": [
+        "Алгебра и начала анализа. 10 -11 класс. (А.Н. Колмогоров. 1990 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "А.Н. Колмогоров"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "А. Н. Колмогоров является одним из пяти авторов и редактором, а не единственным автором."
+    },
+    {
+      "id": "RAG-006",
+      "question": "Для какого класса предназначена арифметика Пчёлко?",
+      "expected_source": "Арифметика. Учебник для первого класса начальной школы. Цветной (А.С. Пчёлко. 1959 год).pdf",
+      "expected_sources": [
+        "Арифметика. Учебник для первого класса начальной школы. Цветной (А.С. Пчёлко. 1959 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "grade-1",
+            "any_of": [
+              "первого класса",
+              "1 класс"
+            ],
+            "equivalence_rationale": "Title S03 physical2 explicitly says first class. Worded and Arabic numeral forms express this same grade; neither is a free-standing digit hit. This replaces two surface predicates by one reviewed grade fact, not general AND-to-OR logic."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Для первого класса начальной школы; авторы А. С. Пчёлко и Г. Б. Поляк."
+    },
+    {
+      "id": "RAG-007",
+      "question": "Кто автор букваря 1959 года?",
+      "expected_source": "Букварь. 1 класс. (1959 год).pdf",
+      "expected_sources": [
+        "Букварь. 1 класс. (1959 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "А. И. Воскресенская"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "На обложке букваря 1959 года указана А. И. Воскресенская."
+    },
+    {
+      "id": "RAG-008",
+      "question": "Кто автор пособия «Литература Древней Руси»?",
+      "expected_source": "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf",
+      "expected_sources": [
+        "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "О. В. Творогов"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Автор пособия - О. В. Творогов."
+    },
+    {
+      "id": "RAG-009",
+      "question": "Какие произведения перечислены в оглавлении пособия по литературе Древней Руси?",
+      "expected_source": "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf",
+      "expected_sources": [
+        "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "Повесть временных лет"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          },
+          {
+            "id": "fact-2",
+            "any_of": [
+              "Слово о полку Игореве"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "В оглавлении есть оба ожидаемых произведения; это примеры, а не полный перечень всего оглавления."
+    },
+    {
+      "id": "RAG-010",
+      "question": "О чем глава I в учебнике логики Виноградова?",
+      "expected_source": "Логика С.Н. Виноградов. 1954 год) - crop.pdf",
+      "expected_sources": [
+        "Логика С.Н. Виноградов. 1954 год) - crop.pdf",
+        "Логика. Учебник для средней школы. (С.Н. Виноградов. 1954 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "предмет"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          },
+          {
+            "id": "fact-2",
+            "any_of": [
+              "задачи науки логики"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Глава I - «Предмет и задачи науки логики»; обсуждаются правильное построение мыслей, логические законы и формы."
+    },
+    {
+      "id": "RAG-011",
+      "question": "Где, согласно учебнику логики, необходимо правильное мышление?",
+      "expected_source": "Логика С.Н. Виноградов. 1954 год) - crop.pdf",
+      "expected_sources": [
+        "Логика С.Н. Виноградов. 1954 год) - crop.pdf",
+        "Логика. Учебник для средней школы. (С.Н. Виноградов. 1954 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "work",
+            "any_of": [
+              "в труде"
+            ],
+            "equivalence_rationale": "Opening paragraph S11 physical1/S12 physical4."
+          },
+          {
+            "id": "everyday-life",
+            "any_of": [
+              "в быту"
+            ],
+            "equivalence_rationale": "Same paragraph; separate mandatory setting."
+          },
+          {
+            "id": "study",
+            "any_of": [
+              "в учебной"
+            ],
+            "equivalence_rationale": "Same paragraph; separate mandatory setting."
+          },
+          {
+            "id": "public-work",
+            "any_of": [
+              "в общественной работе",
+              "общественной работе"
+            ],
+            "equivalence_rationale": "Source says «в учебной и общественной работе» with shared preposition; these phrases preserve the same public-work setting. All four settings remain mandatory."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Правильное мышление необходимо в труде и быту, учебной и общественной работе, научном трактате и школьном сочинении - везде и всегда."
+    },
+    {
+      "id": "RAG-012",
+      "question": "Для кого предназначено пособие «Рисунок» Тихонова?",
+      "expected_source": "Рисунок. Учебное пособие для ВУЗов (С.В. Тихонов. 1983 год).pdf",
+      "expected_sources": [
+        "Рисунок. Учебное пособие для ВУЗов (С.В. Тихонов. 1983 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "для ВУЗов"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Пособие для студентов архитектурных специальностей вузов; конкретнее, архитектурных вузов и факультетов."
+    },
+    {
+      "id": "RAG-013",
+      "question": "Для какого класса книга «Родная речь»?",
+      "expected_source": "Родная речь. 1 класс. (1963 год).pdf",
+      "expected_sources": [
+        "Родная речь. 1 класс. (1963 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "grade-1",
+            "any_of": [
+              "I классе",
+              "1 класс",
+              "первом классе"
+            ],
+            "equivalence_rationale": "Title S16 physical2 gives Roman I class. Roman, Arabic and worded first-grade forms are the same source fact; no other grades are alternatives."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Книга для чтения в I (первом) классе начальной школы."
+    },
+    {
+      "id": "RAG-014",
+      "question": "Для какого класса предназначен учебник русского языка Закожурниковой?",
+      "expected_source": "Русский язык. Учебник для первого класса. Цветной. (М.Л. Закожурникова. 1965 год).pdf",
+      "expected_sources": [
+        "Русский язык. Учебник для первого класса. Цветной. (М.Л. Закожурникова. 1965 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "grade-1",
+            "any_of": [
+              "первого класса",
+              "1 класс"
+            ],
+            "equivalence_rationale": "Title S18 physical2 says first class; canonical Arabic and worded forms are equivalent designations of that same grade."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Учебник русского языка для первого класса; соавторы Закожурникова, Костенко, Рождественский."
+    },
+    {
+      "id": "RAG-015",
+      "question": "Кто автор учебника «География. 8 класс»?",
+      "expected_source": "География. 8 класс. ( Н.Н. Баранский. 1933 год).pdf",
+      "expected_sources": [
+        "География. 8 класс. ( Н.Н. Баранский. 1933 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "Н.Н. Баранский"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Автор - Н. Н. Баранский."
+    },
+    {
+      "id": "RAG-016",
+      "question": "Для какого класса предназначен учебник географии Баранского?",
+      "expected_source": "География. 8 класс. ( Н.Н. Баранский. 1933 год).pdf",
+      "expected_sources": [
+        "География. 8 класс. ( Н.Н. Баранский. 1933 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "8"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Точное обозначение источника - «8 год обучения»; это основание для обозначения класса в benchmark."
+    },
+    {
+      "id": "RAG-017",
+      "question": "Кто автор дидактических материалов по математике для 5 класса?",
+      "expected_source": "Дидактические материалы по математике для 5 класса средней школы. (А.С. Чесноков. 1990 год).pdf",
+      "expected_sources": [
+        "Дидактические материалы по математике для 5 класса средней школы. (А.С. Чесноков. 1990 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "А.С. Чесноков"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "А. С. Чесноков - соавтор вместе с К. И. Нешковым."
+    },
+    {
+      "id": "RAG-018",
+      "question": "Для какого класса предназначены дидактические материалы по математике?",
+      "expected_source": "Дидактические материалы по математике для 5 класса средней школы. (А.С. Чесноков. 1990 год).pdf",
+      "expected_sources": [
+        "Дидактические материалы по математике для 5 класса средней школы. (А.С. Чесноков. 1990 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "5"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Для 5 класса средней школы."
+    },
+    {
+      "id": "RAG-019",
+      "question": "Кто составил хрестоматию «История средних веков. V–XV века»?",
+      "expected_source": "История средних веков. V - XV века. (В.Е. Степанова. 1969 год).pdf",
+      "expected_sources": [
+        "История средних веков. V - XV века. (В.Е. Степанова. 1969 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "compiler-stepanova",
+            "any_of": [
+              "В.Е. Степанова"
+            ],
+            "equivalence_rationale": "S08 physical1-2 explicitly names this co-compiler."
+          },
+          {
+            "id": "compiler-shevelenko",
+            "any_of": [
+              "А.Я. Шевеленко"
+            ],
+            "equivalence_rationale": "Same title and verso explicitly name the second co-compiler; both groups required."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Ожидаемое имя В. Е. Степановой присутствует, но источник - хрестоматия/пособие для учителей двух составителей, а не учебник одного автора. V2 explicitly repairs the source-backed question/predicate discrepancy; historical v1 results remain unchanged."
+    },
+    {
+      "id": "RAG-020",
+      "question": "Какие века охватывает хрестоматия «История средних веков»?",
+      "expected_source": "История средних веков. V - XV века. (В.Е. Степанова. 1969 год).pdf",
+      "expected_sources": [
+        "История средних веков. V - XV века. (В.Е. Степанова. 1969 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "V"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          },
+          {
+            "id": "fact-2",
+            "any_of": [
+              "XV"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Диапазон на титуле V-XV века."
+    },
+    {
+      "id": "RAG-021",
+      "question": "Для какого класса предназначен учебник «История СССР. Часть 3»?",
+      "expected_source": "История СССР. Часть 3. 10 класс. (А.М. Пенкратова. 1952 год).pdf",
+      "expected_sources": [
+        "История СССР. Часть 3. 10 класс. (А.М. Пенкратова. 1952 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "10"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Часть третья, учебник для10класса средней школы."
+    },
+    {
+      "id": "RAG-022",
+      "question": "Кто автор учебника «История СССР. Часть 3»?",
+      "expected_source": "История СССР. Часть 3. 10 класс. (А.М. Пенкратова. 1952 год).pdf",
+      "expected_sources": [
+        "История СССР. Часть 3. 10 класс. (А.М. Пенкратова. 1952 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "coauthor-pankratova",
+            "any_of": [
+              "А.М. Панкратова"
+            ],
+            "equivalence_rationale": "S09 physical2 supports Панкратова as coauthor and editor. Filename typo Пенкратова is not a factual alias."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "В expected_contains и имени файла «Пенкратова», на титуле «Панкратова». А. М. Панкратова - соавтор и редактор. V2 explicitly repairs the source-backed question/predicate discrepancy; historical v1 results remain unchanged."
+    },
+    {
+      "id": "RAG-023",
+      "question": "Кто автор учебника «Математика. 3 класс»?",
+      "expected_source": "Математика. 3 класс. (А.С. Пчёлко. 1991 год).pdf",
+      "expected_sources": [
+        "Математика. 3 класс. (А.С. Пчёлко. 1991 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "А.С. Пчёлко"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "А. С. Пчёлко - один из четырёх авторов."
+    },
+    {
+      "id": "RAG-024",
+      "question": "Для какого класса предназначен учебник «Математика. 3 класс»?",
+      "expected_source": "Математика. 3 класс. (А.С. Пчёлко. 1991 год).pdf",
+      "expected_sources": [
+        "Математика. 3 класс. (А.С. Пчёлко. 1991 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "3"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Учебник для3класса трёхлетней начальной школы."
+    },
+    {
+      "id": "RAG-025",
+      "question": "Кто авторы учебного пособия «Математика. 5 класс»?",
+      "expected_source": "Математика. 5 класс - учебное пособие. (А.И. Маркушевич. 1971 год).pdf",
+      "expected_sources": [
+        "Математика. 5 класс - учебное пособие. (А.И. Маркушевич. 1971 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "author-1",
+            "any_of": [
+              "Н.Я. Виленкин"
+            ],
+            "equivalence_rationale": "S14 physical3 explicit five-author list; every author group required. Markushevich is editor on physical2, not an alternative author."
+          },
+          {
+            "id": "author-2",
+            "any_of": [
+              "К.И. Нешков"
+            ],
+            "equivalence_rationale": "S14 physical3 explicit five-author list; every author group required. Markushevich is editor on physical2, not an alternative author."
+          },
+          {
+            "id": "author-3",
+            "any_of": [
+              "С.И. Шварцбурд"
+            ],
+            "equivalence_rationale": "S14 physical3 explicit five-author list; every author group required. Markushevich is editor on physical2, not an alternative author."
+          },
+          {
+            "id": "author-4",
+            "any_of": [
+              "А.Д. Семушин"
+            ],
+            "equivalence_rationale": "S14 physical3 explicit five-author list; every author group required. Markushevich is editor on physical2, not an alternative author."
+          },
+          {
+            "id": "author-5",
+            "any_of": [
+              "А.С. Чесноков"
+            ],
+            "equivalence_rationale": "S14 physical3 explicit five-author list; every author group required. Markushevich is editor on physical2, not an alternative author."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "А. И. Маркушевич указан редактором, а список авторов содержит пять других лиц. V2 explicitly repairs the source-backed question/predicate discrepancy; historical v1 results remain unchanged."
+    },
+    {
+      "id": "RAG-026",
+      "question": "Для какого класса предназначено пособие «Математика. 5 класс»?",
+      "expected_source": "Математика. 5 класс - учебное пособие. (А.И. Маркушевич. 1971 год).pdf",
+      "expected_sources": [
+        "Математика. 5 класс - учебное пособие. (А.И. Маркушевич. 1971 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "5"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Пособие для5класса."
+    },
+    {
+      "id": "RAG-027",
+      "question": "Кто автор книги «Русский язык в картинках. Часть I»?",
+      "expected_source": "Русский язык в картинках. Часть I. (И.В. Баранников. 1982 год).pdf",
+      "expected_sources": [
+        "Русский язык в картинках. Часть I. (И.В. Баранников. 1982 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "И.В. Баранников"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "И. В. Баранников - соавтор вместе с Л. А. Варковицкой."
+    },
+    {
+      "id": "RAG-028",
+      "question": "Какая часть указана у книги «Русский язык в картинках»?",
+      "expected_source": "Русский язык в картинках. Часть I. (И.В. Баранников. 1982 год).pdf",
+      "expected_sources": [
+        "Русский язык в картинках. Часть I. (И.В. Баранников. 1982 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "Часть I"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "На титуле указана Часть I."
+    },
+    {
+      "id": "RAG-029",
+      "question": "Для кого предназначено пособие «Литература древней Руси»?",
+      "expected_source": "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf",
+      "expected_sources": [
+        "Литература древней Руси. Пособие для учителя. (О.В. Творогов. 1981 год).pdf"
+      ],
+      "facts": {
+        "all_of": [
+          {
+            "id": "fact-1",
+            "any_of": [
+              "для учителя"
+            ],
+            "equivalence_rationale": "Retained mandatory legacy fact, source reference prepared before any new model run. Punctuation/initial spacing normalize in the shared tokenizer, not as new entity aliases."
+          }
+        ]
+      },
+      "grounding_status": "supported",
+      "unresolved_legacy_predicates": [],
+      "notes": "Пособие предназначено для учителя."
+    },
+    {
+      "id": "RAG-030",
+      "question": "Для какого класса букварь 1987 года?",
+      "expected_source": "Букварь. 1 класс. (1987 год).pdf",
+      "expected_sources": [
+        "Букварь. 1 класс. (1987 год).pdf"
+      ],
+      "facts": null,
+      "grounding_status": "unknown",
+      "unresolved_legacy_predicates": [
+        "1"
+      ],
+      "notes": "Класс1 не установлен по просмотренным страницам. Обложка, обращение и выходные данные не содержат явного номера класса. No approved grade fact is asserted; original question and unresolved legacy predicate retained, denominator remains thirty."
+    }
+  ]
+}

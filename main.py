@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import socket
+import tempfile
 import threading
 import time
 import uuid
@@ -16,20 +17,58 @@ from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlsplit, urlunsplit
 
-import requests
 import uvicorn
+from uvicorn.importer import ImportFromStringError
 from fastapi import BackgroundTasks, Body, Cookie, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
+
+from localrag.adapters.boundary import ServerBoundary
+from localrag.adapters.http_api_v1 import error_response, install_api
+from localrag.domain.errors import AnswerProviderError, IndexNotReady, ServiceError
+from localrag.domain.models import ContextPreview, QueryRequest
+from localrag.runtime.auth import KeyStore
+from localrag.runtime.execution import QueryTimings, query_timings
+from localrag.runtime.jobs import current_job_id
+from localrag.runtime.privacy import protect_access_logs, route_template, safe_http_method
+from localrag.runtime.server import ServerRuntime
+from localrag.runtime.settings import ServerSettings
+
+
+class StartupConfigurationError(ValueError, ImportFromStringError):
+    """Keep normal import errors catchable and let Uvicorn report one safe line."""
+
+
+# Both validators expose fixed messages without configuration values. Keep
+# the handler limited to validation so unrelated startup failures stay visible.
+try:
+    server_settings = ServerSettings.from_env()
+    server_keys = KeyStore.load(server_settings.keys_file) if server_settings.auth_enabled else None
+except ValueError as exc:
+    if __name__ == "__main__":
+        raise SystemExit(f"LocalRAG startup failed. {exc}") from None
+    raise StartupConfigurationError(str(exc)) from None
+
+if server_settings.mode != "web":
+    protect_access_logs()
+
+model_apis = {
+    "answer": server_settings.answer_api.host if server_settings.answer_api else "",
+    "embedding": server_settings.embedding_api.host if server_settings.embedding_api else "",
+}
 
 sys.path.append(str((Path(__file__).parent / "app").resolve()))
 from app import (  # noqa: E402
     DEFAULT_TOP_K,
-    OLLAMA_BASE_URL,
+    PROMPT_LANGUAGE_RULES,
+    build_server_preview,
+    fetch_model_inventory,
+    model_backend,
     get_default_model,
     get_default_embedding_model_name,
     is_embedding_model_available_locally,
@@ -39,15 +78,17 @@ from app import (  # noqa: E402
     get_embedding_runtime_info,
     get_index_status,
     get_index_status_meta,
+    get_index_snapshot,
     get_indexed_file_count,
     list_available_embedding_models,
     normalize_embedding_model_name,
-    get_ollama_models,
+    fetch_model_names as get_ollama_models,
     prepare_embedding_model_artifact,
     get_retrieval_debug_snapshot,
     list_browsable_directories,
     load_persisted_index,
-    rag_query,
+    rag_query_result as rag_query,
+    _rag_query_with_evidence,
     rebuild_index,
     set_embedding_model,
     set_docs_path,
@@ -100,7 +141,7 @@ def load_app_version() -> str:
         version = VERSION_FILE.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         version = ""
-    return version or "0.10.0"
+    return version or "0.11.0"
 
 
 APP_NAME = "LocalRAG"
@@ -222,6 +263,10 @@ METRIC_HELP = {
         "gauge",
         "Whether an Ollama model pull is currently active.",
     ),
+    "localrag_query_slot_occupied": ("gauge", "Whether the single query execution slot is reserved."),
+    "localrag_query_queue_depth": ("gauge", "Reserved waiting slots, including abandoned items until consumed."),
+    "localrag_query_queue_capacity": ("gauge", "Waiting slots allowed in addition to the execution slot."),
+    "localrag_structured_log_failures_total": ("counter", "Structured event writes that raised an exception."),
     "localrag_model_pull_failures_total": (
         "counter",
         "Failed Ollama model pull attempts.",
@@ -290,7 +335,6 @@ class MetricsRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._counters: dict[str, dict[tuple[tuple[str, str], ...], float]] = {}
-        self._gauges: dict[str, dict[tuple[tuple[str, str], ...], float]] = {}
         self._histograms: dict[
             str,
             dict[tuple[tuple[str, str], ...], dict[str, Any]],
@@ -312,16 +356,6 @@ class MetricsRegistry:
         with self._lock:
             metric = self._counters.setdefault(name, {})
             metric[key] = metric.get(key, 0.0) + float(amount)
-
-    def set_gauge(
-        self,
-        name: str,
-        value: float,
-        labels: dict[str, Any] | None = None,
-    ) -> None:
-        key = self._label_key(labels)
-        with self._lock:
-            self._gauges.setdefault(name, {})[key] = float(value)
 
     def observe_histogram(
         self,
@@ -350,15 +384,16 @@ class MetricsRegistry:
             data["sum"] += safe_value
             data["count"] += 1
 
-    def render_prometheus(self) -> str:
+    def render_prometheus(self, samples: Iterable[tuple[str, float, dict[str, str]]] = ()) -> str:
+        # Gauges belong to this scrape. Never retain a previous model label
+        # or interleave snapshots from two concurrent scrapes.
+        gauges = {}
+        for name, value, labels in samples:
+            gauges.setdefault(name, {})[self._label_key(labels)] = float(value)
         with self._lock:
             counters = {
                 name: dict(series)
                 for name, series in self._counters.items()
-            }
-            gauges = {
-                name: dict(series)
-                for name, series in self._gauges.items()
             }
             histograms = {
                 name: {
@@ -453,18 +488,6 @@ def status_class(status_code: int) -> str:
     return f"{code // 100}xx"
 
 
-def get_route_template(request: Request) -> str:
-    route = request.scope.get("route")
-    path = getattr(route, "path", "")
-    if path:
-        return str(path)
-    return str(request.url.path or "unknown")
-
-
-def count_context_chunks(ctx_text: str) -> int:
-    return len([chunk for chunk in str(ctx_text or "").split("\n---\n") if chunk.strip()])
-
-
 def build_structured_log_payload(
     *,
     event_name: str,
@@ -541,7 +564,24 @@ def log_structured_event(
             base_metric_labels({"field": ",".join(missing)}),
         )
     level = getattr(logging, severity.upper(), logging.INFO)
-    STRUCTURED_LOGGER.log(level, json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    try:
+        STRUCTURED_LOGGER.log(level, json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    except Exception:
+        # Never retry a completed operation because its log sink failed.
+        # Avoid recursively logging the error or the event contents.
+        METRICS.inc_counter("localrag_structured_log_failures_total", base_metric_labels())
+
+
+def record_admin_job(*, job_id, kind, request_id, duration_seconds, error_code):
+    failed = error_code is not None
+    log_structured_event(
+        "admin_job_completed", "index" if kind == "index_rebuild" else "model",
+        "failure" if failed else "success",
+        severity="error" if failed else "info",
+        message="Administrative job completed",
+        correlation_id=request_id, job_id=job_id, job_kind=kind,
+        duration_ms=int(duration_seconds * 1000), error_code=error_code,
+    )
 
 
 def record_ollama_request(
@@ -552,6 +592,8 @@ def record_ollama_request(
     model_name: str = "",
     correlation_id: str | None = None,
     error_type: str = "",
+    generation_phase: str | None = None,
+    usage: dict[str, int] | None = None,
 ) -> None:
     labels = base_metric_labels(
         {
@@ -573,42 +615,41 @@ def record_ollama_request(
         severity="error" if outcome == "failure" else "info",
         message="Ollama request completed",
         correlation_id=correlation_id,
+        job_id=current_job_id.get(),
         endpoint=endpoint,
         model_name=model_name or "none",
         duration_ms=int(duration_seconds * 1000),
         error_type=error_type,
+        generation_phase=generation_phase,
+        **(usage or {}),
     )
 
 
 set_ollama_request_observer(record_ollama_request)
 
 
-def refresh_runtime_metrics() -> None:
+def runtime_gauges() -> Iterable[tuple[str, float, dict[str, str]]]:
     code, _ = get_index_status_meta()
     for status in INDEX_STATUS_VALUES:
-        METRICS.set_gauge(
-            "localrag_index_status",
-            1.0 if code == status else 0.0,
-            base_metric_labels({"status": status}),
-        )
-    METRICS.set_gauge(
-        "localrag_indexed_file_count",
-        float(get_indexed_file_count()),
-        base_metric_labels(),
-    )
+        yield "localrag_index_status", float(code == status), base_metric_labels({"status": status})
+    labels = base_metric_labels()
+    yield "localrag_indexed_file_count", get_indexed_file_count(), labels
+    occupied, queued, capacity = server_runtime.gate.query_load()
+    yield "localrag_query_slot_occupied", occupied, labels
+    yield "localrag_query_queue_depth", queued, labels
+    yield "localrag_query_queue_capacity", capacity, labels
     pull_state = get_model_pull_state()
     model_name = str(pull_state.get("model") or "none")
-    METRICS.set_gauge(
-        "localrag_model_pull_active",
-        1.0 if pull_state.get("active") else 0.0,
-        base_metric_labels({"model_name": model_name}),
-    )
+    yield ("localrag_model_pull_active", float(bool(pull_state.get("active"))),
+           base_metric_labels({"model_name": model_name}))
+
+
 RECOMMENDED_MODEL_CATALOG = [
     {
         "name": "qwen3.5:4b",
         "summary_key": "model_catalog_qwen3_5_4b",
         "profile_key": "models_profile_light",
-        "download_size": "3.4 GB",
+        "download_size": "3.3–4.0 GB",
         "context_window": "256K",
         "status": "stable",
     },
@@ -616,7 +657,7 @@ RECOMMENDED_MODEL_CATALOG = [
         "name": "qwen3.5:9b",
         "summary_key": "model_catalog_qwen3_5_9b",
         "profile_key": "models_profile_balanced",
-        "download_size": "6.6 GB",
+        "download_size": "6.6–7.6 GB",
         "context_window": "256K",
         "status": "stable",
     },
@@ -624,7 +665,7 @@ RECOMMENDED_MODEL_CATALOG = [
         "name": "gemma4:12b",
         "summary_key": "model_catalog_gemma4_12b",
         "profile_key": "models_profile_quality",
-        "download_size": "7.6 GB",
+        "download_size": "7.7–8.0 GB",
         "context_window": "256K",
         "status": "stable",
     },
@@ -638,11 +679,19 @@ RECOMMENDED_MODEL_CATALOG = [
         "language_note_key": "model_catalog_granite4_2_8b_language_note",
     },
     {
-        "name": "qwen3.6:27b",
-        "summary_key": "model_catalog_qwen3_6_27b",
+        "name": "qwen3.8:27b",
+        "summary_key": "model_catalog_qwen3_8_27b",
         "profile_key": "models_profile_workstation",
-        "download_size": "18 GB",
+        "download_size": "18–19 GB",
         "context_window": "256K",
+        "status": "experimental",
+    },
+    {
+        "name": "qwen4:35b-a3b",
+        "summary_key": "model_catalog_qwen4_35b_a3b",
+        "profile_key": "models_profile_large",
+        "download_size": "37 GB",
+        "context_window": "1M",
         "status": "experimental",
     },
 ]
@@ -707,35 +756,11 @@ ROLE_IMAGE_DEFAULTS = {
     "engineer": "engineer",
     "archivist": "archivist",
 }
-PROMPT_LANGUAGE_RULES = {
-    "en": (
-        "Answer only in English. Do not mix English with Russian, Chinese, Korean, "
-        "Hebrew, or any other language unless you are directly quoting the source context."
-    ),
-    "ru": (
-        "\u041e\u0442\u0432\u0435\u0447\u0430\u0439 \u0442\u043e\u043b\u044c\u043a\u043e \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435, \u0435\u0441\u0442\u0435\u0441\u0442\u0432\u0435\u043d\u043d\u043e \u0438 \u0441\u043e\u0432\u0440\u0435\u043c\u0435\u043d\u043d\u043e. "
-        "\u0418\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439 \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0443 \u0434\u043b\u044f \u0437\u0430\u0433\u043e\u043b\u043e\u0432\u043a\u043e\u0432, \u0441\u0432\u044f\u0437\u043e\u043a \u0438 \u0441\u043b\u0443\u0436\u0435\u0431\u043d\u044b\u0445 \u0441\u043b\u043e\u0432. "
-        "\u041d\u0435 \u0441\u043c\u0435\u0448\u0438\u0432\u0430\u0439 \u0440\u0443\u0441\u0441\u043a\u0438\u0439 \u0441 \u0430\u043d\u0433\u043b\u0438\u0439\u0441\u043a\u0438\u043c, \u043a\u0438\u0442\u0430\u0439\u0441\u043a\u0438\u043c, \u043a\u043e\u0440\u0435\u0439\u0441\u043a\u0438\u043c, \u0438\u0432\u0440\u0438\u0442\u043e\u043c \u0438\u043b\u0438 \u0434\u0440\u0443\u0433\u0438\u043c\u0438 "
-        "\u044f\u0437\u044b\u043a\u0430\u043c\u0438, \u043a\u0440\u043e\u043c\u0435 \u043f\u0440\u044f\u043c\u044b\u0445 \u043a\u043e\u0440\u043e\u0442\u043a\u0438\u0445 \u0446\u0438\u0442\u0430\u0442 \u0438\u0437 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442\u0430."
-    ),
-    "nl": (
-        "Answer only in Dutch. Do not mix Dutch with other languages unless you are "
-        "directly quoting the source context."
-    ),
-    "zh": (
-        "Answer only in Simplified Chinese. Do not mix Chinese with other languages "
-        "unless you are directly quoting the source context."
-    ),
-    "he": (
-        "Answer only in Hebrew. Do not mix Hebrew with other languages unless you are "
-        "directly quoting the source context."
-    ),
-}
-ROLE_PROMPT_LIBRARY = {
+ROLE_PROMPT_PARTS = {
     "en": {
         "analyst": (
             "Role: Analyst.\n"
-            "Use only the provided context and avoid speculation.\n"
+            "Use only the provided context and avoid speculation.",
             "Preferred structure:\n"
             "Short conclusion:\n"
             "Facts from context:\n"
@@ -743,7 +768,7 @@ ROLE_PROMPT_LIBRARY = {
         ),
         "engineer": (
             "Role: Engineer.\n"
-            "Use only the provided context and stay implementation-oriented.\n"
+            "Use only the provided context and stay implementation-oriented.",
             "Preferred structure:\n"
             "Short answer:\n"
             "Steps:\n"
@@ -751,7 +776,7 @@ ROLE_PROMPT_LIBRARY = {
         ),
         "archivist": (
             "Role: Archivist.\n"
-            "Preserve source intent and be precise about what is explicitly known from context.\n"
+            "Preserve source intent and be precise about what is explicitly known from context.",
             "Preferred structure:\n"
             "Direct answer:\n"
             "Context evidence:\n"
@@ -761,7 +786,7 @@ ROLE_PROMPT_LIBRARY = {
     "ru": {
         "analyst": (
             "\u0420\u043e\u043b\u044c: \u0410\u043d\u0430\u043b\u0438\u0442\u0438\u043a.\n"
-            "\u0418\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u0435\u0434\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043d\u044b\u0439 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u0438 \u043d\u0435 \u0434\u043e\u0434\u0443\u043c\u044b\u0432\u0430\u0439 \u0444\u0430\u043a\u0442\u044b.\n"
+            "\u0418\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u0435\u0434\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043d\u044b\u0439 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u0438 \u043d\u0435 \u0434\u043e\u0434\u0443\u043c\u044b\u0432\u0430\u0439 \u0444\u0430\u043a\u0442\u044b.",
             "\u041f\u0440\u0435\u0434\u043f\u043e\u0447\u0442\u0438\u0442\u0435\u043b\u044c\u043d\u044b\u0439 \u0444\u043e\u0440\u043c\u0430\u0442:\n"
             "\u041a\u0440\u0430\u0442\u043a\u0438\u0439 \u0432\u044b\u0432\u043e\u0434:\n"
             "\u0424\u0430\u043a\u0442\u044b \u0438\u0437 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442\u0430:\n"
@@ -769,7 +794,7 @@ ROLE_PROMPT_LIBRARY = {
         ),
         "engineer": (
             "\u0420\u043e\u043b\u044c: \u0418\u043d\u0436\u0435\u043d\u0435\u0440.\n"
-            "\u0418\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u0435\u0434\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043d\u044b\u0439 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u0438 \u043e\u0442\u0432\u0435\u0447\u0430\u0439 \u043f\u0440\u0430\u043a\u0442\u0438\u0447\u043d\u043e.\n"
+            "\u0418\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u0435\u0434\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043d\u044b\u0439 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u0438 \u043e\u0442\u0432\u0435\u0447\u0430\u0439 \u043f\u0440\u0430\u043a\u0442\u0438\u0447\u043d\u043e.",
             "\u041f\u0440\u0435\u0434\u043f\u043e\u0447\u0442\u0438\u0442\u0435\u043b\u044c\u043d\u044b\u0439 \u0444\u043e\u0440\u043c\u0430\u0442:\n"
             "\u041a\u043e\u0440\u043e\u0442\u043a\u0438\u0439 \u043e\u0442\u0432\u0435\u0442:\n"
             "\u0428\u0430\u0433\u0438:\n"
@@ -777,7 +802,7 @@ ROLE_PROMPT_LIBRARY = {
         ),
         "archivist": (
             "\u0420\u043e\u043b\u044c: \u0410\u0440\u0445\u0438\u0432\u0430\u0440\u0438\u0443\u0441.\n"
-            "\u0421\u043e\u0445\u0440\u0430\u043d\u044f\u0439 \u0441\u043c\u044b\u0441\u043b \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430 \u0438 \u0442\u043e\u0447\u043d\u043e \u043e\u0442\u0434\u0435\u043b\u044f\u0439 \u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e\u0435 \u043e\u0442 \u043d\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e\u0433\u043e.\n"
+            "\u0421\u043e\u0445\u0440\u0430\u043d\u044f\u0439 \u0441\u043c\u044b\u0441\u043b \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430 \u0438 \u0442\u043e\u0447\u043d\u043e \u043e\u0442\u0434\u0435\u043b\u044f\u0439 \u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e\u0435 \u043e\u0442 \u043d\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e\u0433\u043e.",
             "\u041f\u0440\u0435\u0434\u043f\u043e\u0447\u0442\u0438\u0442\u0435\u043b\u044c\u043d\u044b\u0439 \u0444\u043e\u0440\u043c\u0430\u0442:\n"
             "\u041f\u0440\u044f\u043c\u043e\u0439 \u043e\u0442\u0432\u0435\u0442:\n"
             "\u041e\u043f\u043e\u0440\u0430 \u043d\u0430 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442:\n"
@@ -788,7 +813,8 @@ ROLE_PROMPT_LIBRARY = {
 STYLE_PROMPT_LIBRARY = {
     "en": {
         "concise": (
-            "Style: concise. Keep the answer brief, clean, and free from repetition."
+            "Style: concise. If one sentence fully answers the question, give just that sentence "
+            "without headings or repetition."
         ),
         "balanced": (
             "Style: balanced. Use moderate detail and clear section breaks."
@@ -799,7 +825,8 @@ STYLE_PROMPT_LIBRARY = {
     },
     "ru": {
         "concise": (
-            "\u0421\u0442\u0438\u043b\u044c: \u043a\u0440\u0430\u0442\u043a\u043e. \u041f\u0438\u0448\u0438 \u043a\u043e\u0440\u043e\u0442\u043a\u043e, \u043f\u043e \u0434\u0435\u043b\u0443 \u0438 \u0431\u0435\u0437 \u043f\u043e\u0432\u0442\u043e\u0440\u043e\u0432."
+            "Стиль: кратко. Если для полного ответа достаточно одного предложения, "
+            "ограничься им. Пиши без заголовков и повторов."
         ),
         "balanced": (
             "\u0421\u0442\u0438\u043b\u044c: \u0441\u0431\u0430\u043b\u0430\u043d\u0441\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u043e. \u0414\u0430\u0439 \u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u0434\u0435\u0442\u0430\u043b\u0435\u0439, \u043d\u043e \u0431\u0435\u0437 \u043b\u0438\u0448\u043d\u0435\u0439 \u0432\u043e\u0434\u044b."
@@ -812,8 +839,11 @@ STYLE_PROMPT_LIBRARY = {
 
 
 def load_translations(lang: str):
-    with open(LOCALES_DIR / "en.json", "r", encoding="utf-8") as fh:
+    lang = normalize_lang(lang)
+    with open(LOCALES_DIR / f"{DEFAULT_LANG}.json", "r", encoding="utf-8") as fh:
         fallback = json.load(fh)
+    if lang == DEFAULT_LANG:
+        return fallback
     locale_file = LOCALES_DIR / f"{lang}.json"
     if locale_file.exists():
         with open(locale_file, "r", encoding="utf-8") as fh:
@@ -838,11 +868,10 @@ def translate(key: str, lang: str) -> str:
 
 
 def localize_context_header(header: str, t_local) -> str:
-    localized = str(header or "")
-    localized = localized.replace(
-        "[unknown source]",
-        f"[{t_local('context_source_unknown')}]",
-    )
+    # A filename can itself contain words like "page 3".
+    name, separator, localized = header.partition(" | ")
+    if name.startswith("[[unknown source]") or name == "[unknown source]":
+        name = name.replace("[unknown source]", f"[{t_local('context_source_unknown')}]")
     localized = CONTEXT_HEADER_PAGE_RE.sub(
         lambda match: t_local("context_source_page").format(page=match.group("page")),
         localized,
@@ -858,23 +887,22 @@ def localize_context_header(header: str, t_local) -> str:
         lambda match: t_local("context_source_line").format(line=match.group("line")),
         localized,
     )
-    return localized
+    return name + separator + localized
 
 
-def localize_context_preview(ctx_text: str, t_local) -> str:
-    chunks = [chunk.strip() for chunk in str(ctx_text or "").split("\n---\n") if chunk.strip()]
-    localized_chunks: list[str] = []
-    for chunk in chunks:
-        lines = chunk.splitlines()
-        if not lines:
-            continue
-        lines[0] = localize_context_header(lines[0], t_local)
-        localized_chunks.append("\n".join(lines))
-    return "\n---\n".join(localized_chunks)
+def legacy_web_preview(text: str) -> ContextPreview:
+    """Only historical Web extensions supply prejoined text without boundaries."""
+    blocks = []
+    for chunk in text.split("\n---\n"):
+        lines = chunk.strip().splitlines()
+        if lines:
+            blocks.append((lines[0], "\n".join(lines[1:])))
+    return ContextPreview(tuple(blocks))
 
 
 logging.basicConfig(
     filename=str(BASE_DIR / "localrag.log"),
+    encoding="utf-8",
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
 )
@@ -897,7 +925,7 @@ def run_reindex_job(
     error_type = ""
     result = ""
     try:
-        result = rebuild_index()
+        result = rebuild_index(startup=True) if trigger == "startup" else rebuild_index()
         code, _ = get_index_status_meta()
         if code in {"build_failed", "saved_failed"}:
             outcome = "failure"
@@ -978,20 +1006,23 @@ def ensure_index_ready_on_startup() -> None:
                 trigger="startup",
                 correlation_id=f"startup:{APP_INSTANCE_ID}",
             )
-            logging.info("Rebuilt index on startup")
+            logging.info("Startup index rebuild finished (%s)", get_index_status_meta()[0])
         _index_bootstrap_done = True
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if os.environ.get("LOCALRAG_SKIP_STARTUP", "").strip().lower() not in {
+    skip = os.environ.get("LOCALRAG_SKIP_STARTUP", "").strip().lower() in {
         "1",
         "true",
         "yes",
         "on",
-    }:
-        ensure_index_ready_on_startup()
-    yield
+    }
+    await server_runtime.start(skip=skip)
+    try:
+        yield
+    finally:
+        await server_runtime.close()
 
 
 TEMPLATES_DIR = BASE_DIR / "web" / "templates"
@@ -1007,76 +1038,80 @@ if APP_STATIC_DIR.exists():
     )
 
 
+def record_http_outcome(
+    *, correlation_id: str, method: str, route: str, status_code: int | None,
+    duration_seconds: float, client_host: str, user_agent: str | None,
+    lang: str | None = None, timings: QueryTimings | None = None, error_type: str = "",
+) -> None:
+    # Method tokens on untrusted requests must not create arbitrary series.
+    method = safe_http_method(method)
+    # A cancelled ASGI task never supplied an HTTP response to this middleware.
+    # Count the request without inventing a status or triggering the 5xx alert.
+    if status_code is None:
+        event, message, outcome = "http_request_cancelled", "HTTP request cancelled", "skipped"
+        status_class_value = None
+    else:
+        event, message = "http_request_completed", "HTTP request completed"
+        outcome = "success" if status_code < 400 else "validation_error" if status_code < 500 else "failure"
+        status_class_value = status_class(status_code)
+    labels = {"route": route, "method": method}
+    METRICS.inc_counter(
+        "localrag_http_requests_total", base_metric_labels({**labels, "status_class": status_class_value or "cancelled"}),
+    )
+    METRICS.observe_histogram(
+        "localrag_http_request_duration_seconds", duration_seconds, base_metric_labels(labels),
+    )
+    log_structured_event(
+        event, "http", outcome,
+        severity="error" if outcome == "failure" else "info",
+        message=message,
+        correlation_id=correlation_id,
+        http_method=method,
+        http_route=route,
+        http_status_code=status_code,
+        http_status_class=status_class_value,
+        duration_ms=int(duration_seconds * 1000),
+        queue_wait_ns=timings.queue_wait_ns if timings is not None else None,
+        corpus_filter_ns=timings.corpus_filter_ns if timings is not None else None,
+        retrieval_ns=timings.retrieval_ns if timings is not None else None,
+        client_ip_hash=hash_private_value(client_host),
+        user_agent_family=user_agent_family(user_agent),
+        lang=lang,
+        error_type=error_type,
+    )
+
+
 @app.middleware("http")
 async def observability_middleware(request: Request, call_next):
-    correlation_id = normalize_correlation_id(
-        request.headers.get(CORRELATION_ID_HEADER)
-    )
+    correlation_id = normalize_correlation_id(request.headers.get(CORRELATION_ID_HEADER))
     token = CURRENT_CORRELATION_ID.set(correlation_id)
+    timings = QueryTimings() if request.scope["path"] in {"/api/ask", "/api/v1/query"} else None
+    timing_token = query_timings.set(timings)
     started = time.perf_counter()
     status_code = 500
-    outcome = "failure"
     error_type = ""
-    response: Response | None = None
     try:
         response = await call_next(request)
         status_code = int(response.status_code)
-        if status_code < 400:
-            outcome = "success"
-        elif status_code < 500:
-            outcome = "validation_error"
-        else:
-            outcome = "failure"
+    except asyncio.CancelledError:
+        status_code = None
+        raise
     except Exception as exc:  # noqa: BLE001
         error_type = type(exc).__name__
-        logging.exception("Unhandled HTTP request exception")
-        response = JSONResponse(
-            {"ok": False, "message": "Internal server error"},
-            status_code=status_code,
-        )
+        logging.error("Unhandled HTTP request exception (%s)", error_type)
+        response = error_response(ServiceError("internal_error", "Internal server error.", 500), correlation_id)
     finally:
-        duration_seconds = time.perf_counter() - started
-        route = get_route_template(request)
-        status_class_value = status_class(status_code)
-        METRICS.inc_counter(
-            "localrag_http_requests_total",
-            base_metric_labels(
-                {
-                    "route": route,
-                    "method": request.method,
-                    "status_class": status_class_value,
-                }
-            ),
-        )
-        METRICS.observe_histogram(
-            "localrag_http_request_duration_seconds",
-            duration_seconds,
-            base_metric_labels({"route": route, "method": request.method}),
-        )
-        log_structured_event(
-            "http_request_completed",
-            "http",
-            outcome,
-            severity="error" if status_code >= 500 else "info",
-            message="HTTP request completed",
-            correlation_id=correlation_id,
-            http_method=request.method,
-            http_route=route,
-            http_status_code=status_code,
-            http_status_class=status_class_value,
-            duration_ms=int(duration_seconds * 1000),
-            client_ip_hash=hash_private_value(
-                request.client.host if request.client else ""
-            ),
-            user_agent_family=user_agent_family(request.headers.get("user-agent")),
-            lang=normalize_lang(
-                request.cookies.get("lang") or request.query_params.get("lang")
-            ),
-            error_type=error_type,
-        )
-        if response is not None:
-            response.headers[CORRELATION_ID_HEADER] = correlation_id
+        query_timings.reset(timing_token)
         CURRENT_CORRELATION_ID.reset(token)
+        record_http_outcome(
+            correlation_id=correlation_id, method=request.method, route=route_template(request.scope),
+            status_code=status_code, duration_seconds=time.perf_counter() - started,
+            client_host=request.client.host if request.client else "",
+            user_agent=request.headers.get("user-agent"),
+            lang=normalize_lang(request.cookies.get("lang") or request.query_params.get("lang")),
+            timings=timings, error_type=error_type,
+        )
+    response.headers[CORRELATION_ID_HEADER] = correlation_id
     return response
 
 
@@ -1118,7 +1153,6 @@ templates.env.globals["default_answer_language_setting"] = (
 )
 templates.env.globals["app_version"] = APP_VERSION
 
-llm_lock = asyncio.Lock()
 _history_lock = threading.Lock()
 _history_store: dict[str, deque[dict[str, Any]]] = {}
 _model_pull_lock = threading.Lock()
@@ -1223,6 +1257,7 @@ def get_app_meta() -> dict[str, Any]:
         "history_max_items": HISTORY_MAX_ITEMS,
         "default_history_limit": DEFAULT_HISTORY_LIMIT,
         "embedding_runtime": get_embedding_runtime_info(),
+        "model_apis": model_apis,
     }
     if BUILD_DATE_UTC:
         meta["build_date_utc"] = BUILD_DATE_UTC
@@ -1553,7 +1588,7 @@ def load_server_profile() -> dict[str, Any]:
         try:
             payload = json.loads(SERVER_PROFILE_FILE.read_text(encoding="utf-8"))
         except Exception:
-            logging.warning("Failed to read server profile from %s", SERVER_PROFILE_FILE)
+            logging.warning("Failed to read server profile")
             return get_default_server_profile()
         if not isinstance(payload, dict):
             return get_default_server_profile()
@@ -1562,15 +1597,55 @@ def load_server_profile() -> dict[str, Any]:
         }
 
 
-def save_server_profile(profile: dict[str, Any]) -> dict[str, Any]:
-    normalized = {
-        "custom_roles": normalize_custom_roles_payload(profile.get("custom_roles")),
+def _validate_profile_roles(raw_roles: Any) -> list[dict[str, str]]:
+    # Keep tolerant reads of older profiles, but never silently drop part of a replacement.
+    if not isinstance(raw_roles, list):
+        raise ValueError("Missing role list")
+    text_fields = {
+        "id", "name", "label", "description", "prompt", "image",
+        "answerLanguage", "answer_language", "defaultModel", "default_model",
+        "defaultStyle", "default_style",
     }
+    for role in raw_roles:
+        if not isinstance(role, dict) or any(
+            not isinstance(role[key], str) for key in text_fields.intersection(role)
+        ):
+            raise ValueError("Invalid role field")
+        for camel, snake in (("answerLanguage", "answer_language"), ("defaultModel", "default_model"),
+                             ("defaultStyle", "default_style")):
+            if camel in role and snake in role and role[camel] != role[snake]:
+                raise ValueError("Conflicting role settings")
+        language = role.get("answerLanguage", role.get("answer_language", "")).strip().lower()
+        style = role.get("defaultStyle", role.get("default_style", "")).strip().lower()
+        model = role.get("defaultModel", role.get("default_model", "")).strip()
+        if (language not in {"", "inherit", "interface", "ui", "default", *LANGS}
+                or (style not in {"", "inherit"} and style not in ROLE_STYLE_PRESETS)
+                or (model and not normalize_model_name(model))):
+            raise ValueError("Invalid role setting")
+    normalized = normalize_custom_roles_payload(raw_roles)
+    if len(normalized) != len(raw_roles):
+        raise ValueError("Incomplete or duplicate role")
+    return normalized
+
+
+def save_server_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    normalized = {"custom_roles": _validate_profile_roles(profile.get("custom_roles"))}
+    content = (json.dumps(normalized, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     with _server_profile_lock:
-        SERVER_PROFILE_FILE.write_text(
-            json.dumps(normalized, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        # Docker links the application path to the persistent profile volume.
+        destination = SERVER_PROFILE_FILE.resolve()
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".server-profile-", delete=False) as file:
+                temporary = Path(file.name)
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, destination)
+            temporary = None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     return normalized
 
 
@@ -1724,6 +1799,8 @@ def get_default_role_definitions(t_local) -> list[dict[str, str]]:
 
 
 def get_recommended_models(t_local) -> list[dict[str, Any]]:
+    if model_apis["answer"]:
+        return []
     models: list[dict[str, Any]] = []
     for item in RECOMMENDED_MODEL_CATALOG:
         status = str(item.get("status") or "stable")
@@ -1901,60 +1978,35 @@ def reset_embedding_model_pull_state() -> dict[str, Any]:
 
 
 def fetch_ollama_model_inventory() -> list[dict[str, Any]]:
-    started = time.perf_counter()
-    outcome = "failure"
-    error_type = ""
-    try:
-        response = requests.get(
-            f"{OLLAMA_BASE_URL}/api/tags",
-            headers={CORRELATION_ID_HEADER: get_current_correlation_id()}
-            if get_current_correlation_id()
-            else None,
-            timeout=10,
+    inventory = []
+    for raw_item in fetch_model_inventory():
+        if model_apis["answer"]:
+            inventory.append({"name": raw_item["name"], "source": "api"})
+            continue
+        details = raw_item.get("details")
+        if not isinstance(details, dict):
+            details = {}
+        inventory.append(
+            {
+                "name": raw_item["name"],
+                "size": raw_item.get("size"),
+                "modified_at": raw_item.get("modified_at"),
+                "digest": raw_item.get("digest"),
+                "details": {
+                    "family": details.get("family"),
+                    "families": details.get("families"),
+                    "parameter_size": details.get("parameter_size"),
+                    "quantization_level": details.get("quantization_level"),
+                    "format": details.get("format"),
+                },
+            }
         )
-        response.raise_for_status()
-        payload = response.json()
-        models = payload.get("models", [])
-        inventory: list[dict[str, Any]] = []
-        for raw_item in models:
-            if not isinstance(raw_item, dict):
-                continue
-            name = str(raw_item.get("name") or "").strip()
-            if not name:
-                continue
-            details = raw_item.get("details")
-            if not isinstance(details, dict):
-                details = {}
-            inventory.append(
-                {
-                    "name": name,
-                    "size": raw_item.get("size"),
-                    "modified_at": raw_item.get("modified_at"),
-                    "digest": raw_item.get("digest"),
-                    "details": {
-                        "family": details.get("family"),
-                        "families": details.get("families"),
-                        "parameter_size": details.get("parameter_size"),
-                        "quantization_level": details.get("quantization_level"),
-                        "format": details.get("format"),
-                    },
-                }
-            )
-        outcome = "success"
-        return inventory
-    except Exception as exc:  # noqa: BLE001
-        error_type = type(exc).__name__
-        raise
-    finally:
-        record_ollama_request(
-            "/api/tags",
-            outcome,
-            time.perf_counter() - started,
-            error_type=error_type,
-        )
+    return inventory
 
 
 def get_recommended_embedding_models(t_local) -> list[dict[str, Any]]:
+    if model_apis["embedding"]:
+        return []
     models: list[dict[str, Any]] = []
     for item in RECOMMENDED_EMBEDDING_MODEL_CATALOG:
         name = str(item.get("name") or "").strip()
@@ -1996,7 +2048,7 @@ def build_model_manager_payload(t_local) -> dict[str, Any]:
             "pull": pull_state,
         }
     except Exception as exc:  # noqa: BLE001
-        logging.error("Failed to build model manager payload: %s", exc)
+        logging.error("Failed to build model manager payload (%s)", type(exc).__name__)
         pull_state = get_model_pull_state()
         pull_state["label"] = get_pull_status_label(
             str(pull_state.get("status") or ""),
@@ -2074,118 +2126,80 @@ def build_embedding_model_manager_payload(t_local) -> dict[str, Any]:
     }
 
 
-def _pull_model_worker(model_name: str, correlation_id: str | None = None) -> None:
-    resolved_correlation_id = correlation_id or get_current_correlation_id()
-    token = CURRENT_CORRELATION_ID.set(resolved_correlation_id)
+def _reserve_model_pull(model_name: str) -> str | None:
+    with _model_pull_lock:
+        if _model_pull_state.get("active"):
+            return str(_model_pull_state.get("model") or "")
+        _model_pull_state.update(
+            active=True, model=model_name, status="starting", completed=None, total=None,
+            error="", started_at=utc_now_iso(), finished_at=None,
+        )
+    return None
+
+
+def _transfer_model(model_name: str, correlation_id: str) -> None:
     started = time.perf_counter()
-    outcome = "failure"
     error_type = ""
     try:
-        with requests.post(
-            f"{OLLAMA_BASE_URL}/api/pull",
-            json={"model": model_name, "stream": True},
-            headers={CORRELATION_ID_HEADER: resolved_correlation_id}
-            if resolved_correlation_id
-            else None,
-            stream=True,
-            timeout=(10, 1800),
-        ) as response:
-            response.raise_for_status()
-            saw_updates = False
-            for raw_line in response.iter_lines(decode_unicode=True):
-                if not raw_line:
-                    continue
-                try:
-                    event = json.loads(raw_line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(event, dict):
-                    continue
-                if event.get("error"):
-                    update_model_pull_state(
-                        active=False,
-                        model=model_name,
-                        status="error",
-                        error=str(event.get("error") or ""),
-                        finished_at=datetime.now(timezone.utc).isoformat(),
-                    )
-                    METRICS.inc_counter(
-                        "localrag_model_pull_failures_total",
-                        base_metric_labels({"model_name": model_name}),
-                    )
-                    log_structured_event(
-                        "model_pull_completed",
-                        "model",
-                        "failure",
-                        severity="error",
-                        message="Ollama model pull failed",
-                        correlation_id=resolved_correlation_id,
-                        model_name=model_name,
-                        error_type="ollama_stream_error",
-                    )
-                    return
-                saw_updates = True
-                update_model_pull_state(
-                    active=True,
-                    model=model_name,
-                    status=str(event.get("status") or "pulling"),
-                    completed=event.get("completed"),
-                    total=event.get("total"),
-                    error="",
-                )
-            final_status = "success" if saw_updates else "completed"
+        headers = {CORRELATION_ID_HEADER: correlation_id} if correlation_id else None
+        for event in model_backend.pull(model_name, headers=headers):
             update_model_pull_state(
-                active=False,
-                model=model_name,
-                status=final_status,
-                finished_at=datetime.now(timezone.utc).isoformat(),
+                status=event["status"], completed=event.get("completed"), total=event.get("total"),
             )
-            outcome = "success"
-            log_structured_event(
-                "model_pull_completed",
-                "model",
-                "success",
-                severity="info",
-                message="Ollama model pull completed",
-                correlation_id=resolved_correlation_id,
-                model_name=model_name,
-                duration_ms=int((time.perf_counter() - started) * 1000),
-            )
-    except Exception as exc:  # noqa: BLE001
+    except BaseException as exc:
         error_type = type(exc).__name__
-        logging.error("Model pull failed for %s: %s", model_name, exc)
-        update_model_pull_state(
-            active=False,
-            model=model_name,
-            status="error",
-            error=str(exc),
-            finished_at=datetime.now(timezone.utc).isoformat(),
-        )
-        METRICS.inc_counter(
-            "localrag_model_pull_failures_total",
-            base_metric_labels({"model_name": model_name}),
-        )
-        log_structured_event(
-            "model_pull_completed",
-            "model",
-            "failure",
-            severity="error",
-            message="Ollama model pull failed",
-            correlation_id=resolved_correlation_id,
-            model_name=model_name,
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            error_type=error_type,
-        )
+        raise
     finally:
         record_ollama_request(
-            "/api/pull",
-            outcome,
-            time.perf_counter() - started,
-            model_name=model_name,
-            correlation_id=resolved_correlation_id,
-            error_type=error_type,
+            "/api/pull", "failure" if error_type else "success", time.perf_counter() - started,
+            model_name=model_name, correlation_id=correlation_id, error_type=error_type,
         )
+
+
+def _pull_model_worker(
+    model_name: str, correlation_id: str | None = None, *, confirm=None, reserved=False,
+) -> bool:
+    # Web reserves before starting its thread. API v1 runs in its managed
+    # worker and retains the reservation through the catalogue check.
+    if not reserved and _reserve_model_pull(model_name) is not None:
+        return False
+    correlation_id = correlation_id or get_current_correlation_id()
+    token = CURRENT_CORRELATION_ID.set(correlation_id)
+    started = time.perf_counter()
+    error_type = ""
+    diagnostic = ""
+    try:
+        _transfer_model(model_name, correlation_id)
+        if confirm is not None:
+            confirm()
+        return True
+    except BaseException as exc:
+        error_type = type(exc).__name__
+        if not isinstance(exc, Exception):
+            raise
+        logging.error("Model pull failed (%s)", error_type)
+        diagnostic = str(exc) if str(exc) == "pull model manifest: file does not exist" else "Model pull failed."
+        if isinstance(exc, ServiceError):
+            # Preserve the non-retryable outcome of an unconfirmed write.
+            raise
+        return False
+    finally:
         CURRENT_CORRELATION_ID.reset(token)
+        update_model_pull_state(
+            active=False, status="error" if error_type else "success",
+            error=diagnostic, finished_at=utc_now_iso(),
+        )
+        if error_type:
+            METRICS.inc_counter(
+                "localrag_model_pull_failures_total", base_metric_labels({"model_name": model_name}),
+            )
+        log_structured_event(
+            "model_pull_completed", "model", "failure" if error_type else "success",
+            severity="error" if error_type else "info",
+            message="Ollama model pull failed" if error_type else "Ollama model pull completed",
+            correlation_id=correlation_id, job_id=current_job_id.get(), model_name=model_name,
+            duration_ms=int((time.perf_counter() - started) * 1000), error_type=error_type,
+        )
 
 
 def start_model_pull(
@@ -2195,31 +2209,19 @@ def start_model_pull(
     normalized = normalize_model_name(model_name)
     if not normalized:
         return {"ok": False, "message": "invalid_model_name"}
-    with _model_pull_lock:
-        if _model_pull_state.get("active"):
-            current_model = str(_model_pull_state.get("model") or "")
-            return {
-                "ok": False,
-                "message": "pull_busy",
-                "model": current_model,
-            }
-        _model_pull_state.update(
-            {
-                "active": True,
-                "model": normalized,
-                "status": "starting",
-                "completed": None,
-                "total": None,
-                "error": "",
-                "started_at": datetime.now(timezone.utc).isoformat(),
-                "finished_at": None,
-            }
-        )
-    threading.Thread(
-        target=_pull_model_worker,
-        args=(normalized, correlation_id or get_current_correlation_id()),
-        daemon=True,
-    ).start()
+    busy = _reserve_model_pull(normalized)
+    if busy is not None:
+        return {"ok": False, "message": "pull_busy", "model": busy}
+    try:
+        threading.Thread(
+            target=_pull_model_worker,
+            args=(normalized, correlation_id or get_current_correlation_id()),
+            kwargs={"reserved": True},
+            daemon=True,
+        ).start()
+    except BaseException:
+        update_model_pull_state(active=False, status="error", error="Model pull failed.", finished_at=utc_now_iso())
+        raise
     return {"ok": True, "message": "pull_started", "model": normalized}
 
 
@@ -2347,18 +2349,12 @@ def delete_ollama_model(model_name: str) -> dict[str, Any]:
     outcome = "failure"
     error_type = ""
     try:
-        response = requests.delete(
-            f"{OLLAMA_BASE_URL}/api/delete",
-            json={"model": normalized},
-            headers={CORRELATION_ID_HEADER: get_current_correlation_id()}
-            if get_current_correlation_id()
-            else None,
-            timeout=60,
-        )
-        response.raise_for_status()
+        correlation_id = get_current_correlation_id()
+        headers = {CORRELATION_ID_HEADER: correlation_id} if correlation_id else None
+        model_backend.delete(normalized, headers=headers)
     except Exception as exc:  # noqa: BLE001
         error_type = type(exc).__name__
-        logging.error("Failed to delete model %s: %s", normalized, exc)
+        logging.error("Failed to delete model (%s)", error_type)
         record_ollama_request(
             "/api/delete",
             outcome,
@@ -2366,7 +2362,7 @@ def delete_ollama_model(model_name: str) -> dict[str, Any]:
             model_name=normalized,
             error_type=error_type,
         )
-        return {"ok": False, "message": str(exc)}
+        return {"ok": False, "message": "Model deletion failed."}
     outcome = "success"
     record_ollama_request(
         "/api/delete",
@@ -2386,7 +2382,7 @@ def get_prompt_library_lang(lang: str) -> str:
 
 def get_role_prompt_defaults(lang: str) -> dict[str, str]:
     prompt_lang = get_prompt_library_lang(lang)
-    return dict(ROLE_PROMPT_LIBRARY[prompt_lang])
+    return {role: "\n".join(parts) for role, parts in ROLE_PROMPT_PARTS[prompt_lang].items()}
 
 
 def get_all_role_prompt_defaults() -> dict[str, dict[str, str]]:
@@ -2403,9 +2399,13 @@ def build_role_prompt(
     role_value = normalize_role(role)
     style_value = normalize_role_style(role_style)
     prompt_lang = get_prompt_library_lang(normalized_lang)
-    role_prompt_text = (custom_role_prompt or "").strip() or ROLE_PROMPT_LIBRARY[
-        prompt_lang
-    ][role_value]
+    description, layout = ROLE_PROMPT_PARTS[prompt_lang][role_value]
+    default_prompt = f"{description}\n{layout}"
+    role_prompt_text = (custom_role_prompt or "").strip() or default_prompt
+    # The Web form also sends the unedited default as a custom prompt.
+    if (style_value == "concise" and normalize_role_id(role) in ROLE_PRESETS
+            and role_prompt_text.replace("\r\n", "\n") == default_prompt):
+        role_prompt_text = description
     base_rule = PROMPT_LANGUAGE_RULES.get(
         normalized_lang, PROMPT_LANGUAGE_RULES[DEFAULT_LANG]
     )
@@ -2455,7 +2455,7 @@ def trim_history_text(value: str) -> str:
 
 
 def append_history_entry(
-    session_id: str,
+    session_id: str | None,
     *,
     question: str,
     answer: str,
@@ -2466,6 +2466,8 @@ def append_history_entry(
     role_label: str = "",
     role_style: str,
 ) -> None:
+    if session_id is None:
+        return
     role_value = normalize_role_id(role)
     role_style_value = normalize_role_style(role_style)
     entry = {
@@ -2574,12 +2576,53 @@ def render_history_fragment(entries: list[dict[str, Any]], t_local) -> str:
     )
 
 
+def server_default_top_k() -> int:
+    return max(1, min(DEFAULT_TOP_K, server_settings.max_top_k))
+
+
+def server_query_page(request: Request, lang: str, *, fragment: bool = False) -> HTMLResponse:
+    """Render only query controls. Never send the local Web profile or poll the provider."""
+    lang = normalize_lang(lang)
+    translations = load_translations(lang)
+
+    def t_local(key: str) -> str:
+        return translations.get(key, key)
+
+    roles = [(key, t_local(item["label_key"])) for key, item in ROLE_PRESETS.items()]
+    roles.extend((item["id"], item["name"]) for item in get_server_custom_roles())
+    response = templates.TemplateResponse(
+        request,
+        "server.html",
+        {
+            "lang": lang,
+            "fragment": fragment,
+            "t": t_local,
+            "roles": roles,
+            "models": server_runtime.configuration()["allowed_models"],
+            "model_apis": model_apis,
+            "styles": [(key, t_local(item["label_key"])) for key, item in ROLE_STYLE_PRESETS.items()],
+            "languages": [(code, t_local(get_language_label_key(code))) for code in LANGS],
+            "top_k": server_default_top_k(),
+            "can_debug": getattr(request.state, "auth_role", "") == "admin",
+            "max_top_k": server_settings.max_top_k,
+            "max_question_chars": server_settings.max_question_chars,
+        },
+    )
+    response.set_cookie("lang", lang)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
 @app.get("/", response_class=HTMLResponse)
 def index(
     request: Request,
     lang: str = Cookie(DEFAULT_LANG),
     session_id: str | None = Cookie(default=None, alias=HISTORY_COOKIE_NAME),
 ):
+    if server_settings.mode != "web":
+        return server_query_page(request, lang)
+    lang = normalize_lang(lang)
     translations = load_translations(lang)
     resolved_session_id = ensure_session_id(session_id)
     seo = build_seo_context(request, lang, "/")
@@ -2593,8 +2636,11 @@ def index(
         {
             "request": request,
             "lang": lang,
+            "html_lang": seo["html_lang"],
             "seo": seo,
             "t": t_local,
+            "top_k": server_default_top_k(),
+            "max_top_k": server_settings.max_top_k,
             "index_status_code": get_index_status_meta()[0],
             "app_meta": get_app_meta(),
             "role_prompt_defaults_by_lang": get_all_role_prompt_defaults(),
@@ -2639,37 +2685,41 @@ async def api_ask(
     session_id: str | None = Cookie(default=None, alias=HISTORY_COOKIE_NAME),
 ):
     form = await request.form()
+    server_mode = server_settings.mode != "web"
+    # Only the separate loopback collector installs this on its own ASGI app.
+    acceptance = None if server_mode else getattr(request.app.state, "web_acceptance", None)
+    evidence_headers = {}
+    lang = normalize_lang(lang)
     translations = load_translations(lang)
-    resolved_session_id = ensure_session_id(session_id)
+    resolved_session_id = None if server_mode or acceptance else ensure_session_id(session_id)
 
     def t_local(key: str):
         return translations.get(key, key)
 
     question = form.get("question", "").strip()
     requested_model = form.get("model", "").strip()
+    require_selected_model = not server_mode and form.get("require_selected_model") == "1"
     model = requested_model
-    role = normalize_role_id(form.get("role", DEFAULT_ROLE))
-    custom_role = get_server_custom_role(role)
-    role_label = trim_role_label(
-        form.get("role_label", "") or (custom_role or {}).get("name", "")
-    )
-    role_style = resolve_role_style_for_request(
-        form.get("role_style"),
-        custom_role,
-    )
-    custom_role_prompt = (
-        str((custom_role or {}).get("prompt") or "").strip()
-        or form.get("custom_role_prompt", "").strip()
-    )
-    answer_lang = resolve_answer_language_for_request(
-        form.get("answer_language"),
-        lang,
-        custom_role,
-    )
-    debug_mode = parse_debug_mode(form.get("debug_mode", "0"))
-    raw_topk = form.get("topk", str(DEFAULT_TOP_K))
+    if server_mode:
+        # Display defaults only. Server policy is resolved by query() after admission.
+        role = normalize_role_id(form.get("role"))
+        role_label = ""
+        role_style = normalize_role_style(form.get("role_style"))
+        answer_lang = resolve_answer_language(form.get("answer_language"), lang)
+    else:
+        policy = server_runtime.service.policy(
+            role=form.get("role", DEFAULT_ROLE), role_style=form.get("role_style"),
+            answer_language=form.get("answer_language"), ui_language=lang,
+            role_label=form.get("role_label", ""), custom_prompt=form.get("custom_role_prompt", "").strip(),
+        )
+        role, role_label = policy.role, policy.role_label
+        role_style, answer_lang = policy.role_style, policy.answer_language
+    debug_mode = not acceptance and parse_debug_mode(form.get("debug_mode", "0"))
+    if server_mode and getattr(request.state, "auth_role", "") != "admin":
+        debug_mode = False
+    raw_topk = form.get("topk", str(server_default_top_k()))
     top_k: int | None = None
-    started_at = datetime.now(timezone.utc)
+    server_time_ms: int | None = None
     started_perf = time.perf_counter()
     log_structured_event(
         "rag_query_started",
@@ -2677,48 +2727,51 @@ async def api_ask(
         "success",
         severity="info",
         message="RAG query started",
-        model_name=requested_model or "none",
+        model_name="pending" if server_mode else requested_model or "none",
         embedding_model=get_embedding_model_name(),
-        role_id=role,
+        role_id="pending" if server_mode else role,
         role_style=role_style,
         lang=lang,
         answer_language=answer_lang,
-        top_k_raw=raw_topk,
+        top_k_raw=None if server_mode else raw_topk,
         question_chars=len(question),
         debug_mode=debug_mode,
     )
 
-    def elapsed_ms() -> int:
-        return int((datetime.now(timezone.utc) - started_at).total_seconds() * 1000)
-
-    def answer_fragment(message: str, *, is_error: bool = False) -> str:
+    def answer_fragment(message: str, duration_ms: int, *, is_error: bool = False) -> str:
         safe_text = html.escape(message)
         class_attr = ' class="error"' if is_error else ""
-        alert = (
-            f'<script>showAlert({json.dumps(message)}, "error", 5000);</script>'
-            if is_error
-            else ""
-        )
+        summary = ""
+        if not is_error:
+            seconds, millis = divmod(duration_ms, 1000)
+            duration = t_local("server_duration").format(seconds=seconds, millis=f"{millis:03d}")
+            summary = (
+                '<div class="answer-summary">'
+                f'<span>{html.escape(t_local("model"))} <bdi dir="ltr">{html.escape(model)}</bdi></span>'
+                f'<span>{html.escape(duration)}</span></div>'
+            )
         return (
-            f"{alert}"
             f'<div class="field">'
             f'<label for="answer">{t_local("answer_label")}</label>'
             f'<textarea id="answer" rows="6" readonly{class_attr}>{safe_text}</textarea>'
+            f"{summary}"
             f"</div>"
         )
 
     def html_response(content: str) -> HTMLResponse:
         response = HTMLResponse(content)
+        response.headers["Cache-Control"] = "no-store"
         response.set_cookie("lang", lang)
-        response.set_cookie(
-            HISTORY_COOKIE_NAME,
-            resolved_session_id,
-            httponly=True,
-            samesite="lax",
-        )
+        if resolved_session_id is not None:
+            response.set_cookie(
+                HISTORY_COOKIE_NAME,
+                resolved_session_id,
+                httponly=True,
+                samesite="lax",
+            )
         return response
 
-    def debug_fragment(status_code: str, retrieval_rows: list[dict[str, Any]] | None = None) -> str:
+    def debug_fragment(status_code: str, duration_ms: int, retrieval_rows: list[dict[str, Any]] | None = None) -> str:
         if not debug_mode:
             return ""
         role_text = html.escape(get_role_display_name(role, t_local, role_label))
@@ -2729,7 +2782,7 @@ async def api_ask(
         model_text = html.escape(model or "-")
         top_k_text = html.escape(str(top_k if top_k is not None else "-"))
         status_text = html.escape(status_code)
-        latency_text = html.escape(str(elapsed_ms()))
+        latency_text = str(duration_ms)
         retrieval_html = ""
         if retrieval_rows:
             retrieval_items = []
@@ -2802,28 +2855,45 @@ async def api_ask(
             "</details>"
         )
 
-    def context_fragment(ctx: str) -> str:
-        ctx = localize_context_preview(ctx or "", t_local)
-        chunks = [chunk.strip() for chunk in ctx.split("\n---\n") if chunk.strip()]
-        if chunks:
-            body = "".join(f"<pre>{html.escape(chunk)}</pre>" for chunk in chunks)
-            open_attr = " open"
-        else:
+    def context_fragment(preview: ContextPreview) -> str:
+        parts = []
+        for label, excerpt in preview.blocks:
+            header = "[source: " + label[1:] if acceptance else localize_context_header(label, t_local)
+            chunk = f"{header}\n{excerpt}" if excerpt else header
+            passage = f"<pre>{html.escape(chunk)}</pre>"
+            if label.endswith(" | filename metadata]"):
+                hint = html.escape(t_local("context_filename_hint"))
+                parts.append(f'<div class="source-hint"><strong>{hint}</strong>{passage}</div>')
+            elif excerpt:
+                parts.append(
+                    f'<div class="source-passage">{passage}'
+                    '<div class="source-actions">'
+                    f'<button type="button" class="copy-source">{html.escape(t_local("context_copy"))}</button>'
+                    '<span role="status"></span></div></div>'
+                )
+            else:
+                parts.append(passage)
+        if preview.truncated:
+            parts.append(f'<p class="muted">{html.escape(t_local("context_truncated"))}</p>')
+        body = "".join(parts)
+        open_attr = " open" if body else ""
+        if not body:
             body = f'<p class="muted">{t_local("context_placeholder")}</p>'
-            open_attr = ""
         return (
             f'<details id="context-panel" class="context-card"{open_attr}>'
             f'<summary>{t_local("context_accordion")}</summary>'
-            f'<div id="context-content" class="context-body">{body}</div>'
+            f'<div id="context-content" class="context-body" '
+            f'data-copied="{html.escape(t_local("context_copied"))}" '
+            f'data-manual="{html.escape(t_local("context_copy_manual"))}">{body}</div>'
             "</details>"
         )
 
     def respond(
         answer_text: str,
-        ctx_text: str,
         *,
         is_error: bool,
         status_code: str,
+        preview: ContextPreview = ContextPreview(()),
         retrieval_rows: list[dict[str, Any]] | None = None,
     ) -> HTMLResponse:
         outcome_map = {
@@ -2837,8 +2907,14 @@ async def api_ask(
         }
         outcome = outcome_map.get(status_code, "failure" if is_error else "success")
         duration_seconds = time.perf_counter() - started_perf
-        context_chunks = count_context_chunks(ctx_text)
-        metric_model = model or requested_model or "none"
+        elapsed_ms = int(duration_seconds * 1000)
+        # Web reports this handler's measurement. Server already measured the query in the runtime.
+        display_ms = elapsed_ms if server_time_ms is None else server_time_ms
+        context_chunks = len(preview.blocks)
+        # A failed server submission can contain arbitrary input, including unknown role IDs.
+        unverified = server_mode and is_error
+        metric_model = "none" if unverified else model or requested_model or "none"
+        metric_role = "none" if unverified else role
         METRICS.inc_counter(
             "localrag_rag_queries_total",
             base_metric_labels(
@@ -2846,7 +2922,7 @@ async def api_ask(
                     "outcome": outcome,
                     "model_name": metric_model,
                     "answer_language": answer_lang,
-                    "role_id": role,
+                    "role_id": metric_role,
                 }
             ),
         )
@@ -2870,8 +2946,8 @@ async def api_ask(
             message="RAG query completed",
             model_name=metric_model,
             embedding_model=get_embedding_model_name(),
-            top_k=top_k if top_k is not None else "",
-            role_id=role,
+            top_k=top_k if top_k is not None and not unverified else "",
+            role_id=metric_role,
             role_style=role_style,
             lang=lang,
             answer_language=answer_lang,
@@ -2880,22 +2956,36 @@ async def api_ask(
             context_chunks=context_chunks,
             index_status=get_index_status_meta()[0],
             indexed_file_count=get_indexed_file_count(),
-            duration_ms=int(duration_seconds * 1000),
+            duration_ms=elapsed_ms,
             status_code=status_code,
             debug_mode=debug_mode,
         )
-        return html_response(
-            answer_fragment(answer_text, is_error=is_error)
-            + context_fragment(ctx_text)
-            + debug_fragment(status_code, retrieval_rows)
+        # On a stale selection send the current choices with the error. No
+        # extra catalogue request and no automatic retry of the question.
+        update = ""
+        if require_selected_model and status_code == "invalid_model":
+            update = web_model_select(available_models, t_local, reselect=True)
+        elif not server_mode and status_code == "changes_detected":
+            # The ready card does not poll. Show its refresh button with the
+            # error, without sending a second question or starting a rebuild.
+            update = render_index_status(lang, swap=True)
+        response = html_response(
+            update + answer_fragment(answer_text, display_ms, is_error=is_error)
+            + context_fragment(preview)
+            + ("" if unverified else debug_fragment(status_code, display_ms, retrieval_rows))
         )
+        if not is_error and evidence_headers:
+            response.headers.update(evidence_headers)
+        return response
 
     try:
         top_k = int(raw_topk)
-        if top_k < 1 or top_k > 50:
+        if top_k < 1 or top_k > server_settings.max_top_k:
             raise ValueError
     except Exception:
-        message = t_local("invalid_topk")
+        message = t_local("server_topk_error" if server_mode else "invalid_topk").format(
+            max=server_settings.max_top_k
+        )
         if question:
             append_history_entry(
                 resolved_session_id,
@@ -2908,64 +2998,60 @@ async def api_ask(
                 role_label=role_label,
                 role_style=role_style,
             )
-        return respond(message, "", is_error=True, status_code="validation_error")
+        return respond(message, is_error=True, status_code="validation_error")
 
-    if not question:
-        return respond(
-            t_local("empty_question"),
-            "",
-            is_error=True,
-            status_code="validation_error",
-        )
+    if not question or len(question) > server_settings.max_question_chars:
+        message = (t_local("question_too_long").format(max=server_settings.max_question_chars)
+                   if question else t_local("empty_question"))
+        return respond(message, is_error=True, status_code="validation_error")
 
-    available_models = get_ollama_models()
-    if not available_models:
-        message = f'{t_local("error_prefix")}{t_local("models_unavailable")}'
-        append_history_entry(
-            resolved_session_id,
-            question=question,
-            answer=message,
-            status="error",
-            model=model,
-            top_k=top_k,
-            role=role,
-            role_label=role_label,
-            role_style=role_style,
-        )
-        return respond(message, "", is_error=True, status_code="models_unavailable")
-    model = resolve_model_for_request(requested_model, available_models, custom_role)
-    if not model:
-        message = f'{t_local("error_prefix")}{t_local("models_unavailable")}'
-        append_history_entry(
-            resolved_session_id,
-            question=question,
-            answer=message,
-            status="error",
-            model=requested_model,
-            top_k=top_k,
-            role=role,
-            role_label=role_label,
-            role_style=role_style,
-        )
-        return respond(message, "", is_error=True, status_code="invalid_model")
-
+    available_models: list[str] = []
     try:
-        role_prompt = build_role_prompt(
-            answer_lang,
-            role,
-            role_style,
-            custom_role_prompt=custom_role_prompt,
-        )
         retrieval_rows: list[dict[str, Any]] = []
-        async with llm_lock:
-            answer, context = rag_query(
-                question,
-                model,
-                top_k,
-                role_prompt=role_prompt,
+        if server_mode:
+            language = form.get("answer_language", "").strip().lower()
+            try:
+                payload = QueryRequest(
+                    question=question, model=requested_model or None, top_k=top_k,
+                    role=form.get("role", DEFAULT_ROLE), role_style=form.get("role_style") or None,
+                    answer_language=None if language in {"", "interface", "ui", "default", "inherit"} else language,
+                )
+            except ValidationError:
+                raise ServiceError("validation_error", "Invalid query parameters.", 422) from None
+            result = await server_runtime.query(payload, request.state.request_id, ui_language=lang)
+            model, role = result.model, result.role
+            server_time_ms = result.duration_ms
+            role_style, answer_lang = result.role_style, result.answer_language
+        elif acceptance:
+            result, evidence_headers = await server_runtime.executor.run(
+                lambda: acceptance.query(question, model, top_k, policy, get_current_correlation_id()),
+                server_settings.query_timeout_seconds,
             )
+        else:
+            try:
+                available_models = await asyncio.to_thread(get_ollama_models)
+            except ServiceError:
+                if model_apis["answer"]:
+                    raise
+                # The legacy Web form localizes an unavailable model catalogue.
+                available_models = []
+            # The built-in form shows the model before submission. Older Web
+            # clients can still ask the service to choose a default for them.
+            if require_selected_model and not normalize_model_name(requested_model):
+                raise ServiceError("model_unavailable", "Select an installed model.", 503)
+            model = server_runtime.service.model(
+                requested_model, available_models, policy, strict=require_selected_model or bool(model_apis["answer"])
+            )
+            result = await server_runtime.executor.run(
+                lambda: server_runtime.service.run(question, model, top_k, policy, get_current_correlation_id()),
+                server_settings.query_timeout_seconds,
+            )
+        answer = result.answer
         if debug_mode:
-            retrieval_rows = get_retrieval_debug_snapshot(question, top_k)
+            retrieval_rows = result.retrieval_debug
+            if not server_mode and result.index_revision is None:
+                # Historical tuple-based Web extensions have no snapshot data.
+                retrieval_rows = await asyncio.to_thread(get_retrieval_debug_snapshot, question, top_k)
         raw_answer = answer if isinstance(answer, str) else str(answer)
         trimmed = raw_answer.strip()
         if trimmed == t_local("status_no_documents"):
@@ -2983,7 +3069,6 @@ async def api_ask(
             )
             return respond(
                 t_local("status_no_documents"),
-                "",
                 is_error=True,
                 status_code="no_documents",
                 retrieval_rows=retrieval_rows,
@@ -3006,7 +3091,6 @@ async def api_ask(
             )
             return respond(
                 message,
-                "",
                 is_error=True,
                 status_code="llm_error",
                 retrieval_rows=retrieval_rows,
@@ -3022,16 +3106,57 @@ async def api_ask(
             role_label=role_label,
             role_style=role_style,
         )
+        preview = result._display_context
+        if preview is None:
+            # A structured provider may only implement the public fields.
+            preview = build_server_preview(result.sources) if server_mode else legacy_web_preview(result.context_preview)
         return respond(
             raw_answer,
-            context or "",
+            preview=preview,
             is_error=False,
             status_code="ok",
             retrieval_rows=retrieval_rows,
         )
     except Exception as exc:  # noqa: BLE001
-        logging.exception("Exception in /api/ask")
-        message = f'{t_local("error_prefix")}{exc}'
+        logging.error("Exception in /api/ask (%s)", type(exc).__name__)
+        status = "exception"
+        code = exc.code if isinstance(exc, ServiceError) else "internal_error"
+        # A remote search service can feed a local answer model.
+        api_failure = model_apis["answer"] if isinstance(exc, AnswerProviderError) else any(model_apis.values())
+        query_errors = {
+            "queue_full": "server_queue_full",
+            "operation_conflict": "server_updating",
+            "query_timeout": "server_query_timeout",
+            "dependency_unavailable": "server_model_api_error" if api_failure else "server_model_error",
+        }
+        if code in query_errors:
+            message = t_local(query_errors[code])
+        elif server_mode and isinstance(exc, IndexNotReady) and exc.index_status:
+            status = exc.index_status
+            key = STATUS_KEY_MAP[status] if status in ("loading", "indexing") else f"server_index_{status}"
+            message = t_local(key)
+        elif server_mode:
+            key, status = {
+                "index_not_ready": ("server_not_ready", "index_not_ready"),
+                "model_unavailable": ("server_no_model", "models_unavailable"),
+                "model_forbidden": ("server_no_model", "invalid_model"),
+                "validation_error": ("server_invalid_query", "validation_error"),
+            }.get(code, ("server_request_failed", "exception"))
+            message = t_local(key)
+        elif isinstance(exc, IndexNotReady) and exc.index_status == "changes_detected":
+            message, status = t_local("status_changes_detected"), "changes_detected"
+        elif isinstance(exc, ServiceError) and exc.code == "index_not_ready":
+            message = t_local("status_no_documents")
+        elif require_selected_model and code == "model_unavailable":
+            message, status = t_local("server_no_model"), "invalid_model"
+        elif isinstance(exc, ServiceError) and exc.code in {"model_unavailable", "model_forbidden"}:
+            message = f'{t_local("error_prefix")}{t_local("models_unavailable")}'
+            status = "models_unavailable" if exc.code == "model_unavailable" else "invalid_model"
+        elif isinstance(exc, ServiceError) and exc.code == "validation_error":
+            message = f'{t_local("error_prefix")}{exc.message}'
+            status = "validation_error"
+        else:
+            message = f'{t_local("error_prefix")}{str(exc) if isinstance(exc, ServiceError) else "The query failed."}'
         append_history_entry(
             resolved_session_id,
             question=question,
@@ -3043,11 +3168,16 @@ async def api_ask(
             role_label=role_label,
             role_style=role_style,
         )
-        return respond(message, "", is_error=True, status_code="exception")
+        return respond(message, is_error=True, status_code=status)
 
 
 @app.get("/api/status", response_class=HTMLResponse)
 def api_status(lang: str = Cookie(DEFAULT_LANG)):
+    return render_index_status(lang)
+
+
+def render_index_status(lang: str, *, swap: bool = False) -> str:
+    lang = normalize_lang(lang)
     translations = load_translations(lang)
 
     def t_local(key: str):
@@ -3059,66 +3189,28 @@ def api_status(lang: str = Cookie(DEFAULT_LANG)):
         if code == "build_failed":
             status_text = t_local(status_key).format(error=params.get("error", ""))
         elif code == "changes_detected":
-            status_text = t_local(status_key)
+            status_text = t_local("index_changes")
             preview = params.get("preview")
             if preview:
                 status_text += "\n\n" + t_local("status_pending_prefix").format(
                     preview=preview
                 )
+        elif code in {"ready_loaded", "ready_ask"}:
+            status_text = t_local("index_ready")
         else:
             status_text = t_local(status_key)
     else:
         status_text = get_index_status()
-    docs_path = html.escape(str(get_docs_path_display()))
-    file_count = get_indexed_file_count()
-
-    def format_docs_label(count: int) -> str:
-        if lang == "en":
-            noun = "file" if count == 1 else "files"
-            return f"Current documents folder contains {count} {noun}:"
-        base = t_local("docs_folder")
-        suffix = ":" if base.endswith(":") else ""
-        base_text = base[:-1] if suffix else base
-        return f"{base_text} ({count}){suffix}"
-
-    docs_label = html.escape(format_docs_label(file_count))
-    status_ready_text = t_local("status_ready_loaded")
-    should_disable_reindex = status_text.strip() == status_ready_text
-    disable_attr = ' disabled aria-disabled="true"' if should_disable_reindex else ""
-    button_label = html.escape(" ".join(status_text.split()))
-    raw_progress = params.get("progress")
-    try:
-        progress_value = max(0, min(100, int(raw_progress)))
-    except (TypeError, ValueError):
-        progress_value = 0
-    progress_markup = ""
-    if code == "indexing" and progress_value > 0:
-        progress_markup = (
-            '<div class="status-progress" aria-label="index progress">'
-            f'<div class="status-progress-bar" style="width:{progress_value}%"></div>'
-            f'<span class="status-progress-value">{progress_value}%</span>'
-            "</div>"
-        )
-    after_request_js = (
-        f"showAlert({json.dumps(t_local('reindex_started'))},'info',4000); "
-        "if (document.getElementById('model')) { htmx.trigger('#model','refreshModels'); } "
-        "if (window.startStatusPolling) { window.startStatusPolling(); } "
-        "htmx.trigger('#status-card','refreshStatus');"
-    )
-    after_request_attr = html.escape(after_request_js, quote=True)
-    return (
-        f'<section class="card status-card" id="status-card" data-status-code="{html.escape(code)}" '
-        'hx-get="/api/status" hx-trigger="refreshStatus" '
-        'hx-target="this" hx-swap="outerHTML">'
-        f'<div class="status-meta"><span class="muted">{docs_label}</span>'
-        f'<code class="docs-path">{docs_path}</code></div>'
-        '<div class="status-body">'
-        f'<button id="reindex-btn" class="status-button"{disable_attr} '
-        'hx-post="/api/reindex" hx-swap="none" '
-        f'hx-on::after-request="{after_request_attr}">{button_label}</button>'
-        f"{progress_markup}"
-        "</div>"
-        "</section>"
+    progress = None
+    if code == "indexing":
+        try:
+            progress = max(0, min(100, int(params.get("progress"))))
+        except (TypeError, ValueError):
+            pass
+    return templates.get_template("status.html").render(
+        code=code, status_text=status_text, progress=progress, t=t_local, swap=swap,
+        file_count=get_indexed_file_count(), docs_path=str(get_docs_path_display()),
+        can_reindex=code in {"changes_detected", "build_failed", "saved_failed", "no_documents"},
     )
 
 
@@ -3135,19 +3227,18 @@ def api_health():
             "details": params,
         },
     }
-    return JSONResponse(payload)
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/meta", response_class=JSONResponse)
 def api_meta():
-    return JSONResponse(get_app_meta())
+    return JSONResponse(get_app_meta(), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
 def metrics():
-    refresh_runtime_metrics()
     return PlainTextResponse(
-        METRICS.render_prometheus(),
+        METRICS.render_prometheus(runtime_gauges()),
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
 
@@ -3160,22 +3251,28 @@ def api_models(lang: str = Cookie(DEFAULT_LANG)):
         return translations.get(key, key)
 
     payload = build_model_manager_payload(t_local)
-    models = [item["name"] for item in payload.get("installed", [])]
+    names = [item["name"] for item in payload.get("installed", [])]
+    return web_model_select(names, t_local, empty=payload["ok"] and not names)
+
+
+def web_model_select(models: list[str], t_local, *, reselect: bool = False, empty: bool = False) -> str:
+    models = [name for name in models if name and normalize_model_name(name) == name]
+    attrs = ' hx-swap-oob="outerHTML"' if reselect else ""
     if not models:
-        return (
-            '<select id="model" name="model" disabled '
-            'hx-get="/api/models" hx-trigger="refreshModels" '
-            'hx-target="#model" hx-swap="outerHTML">'
-            f'<option value="">{t_local("models_unavailable")}</option>'
-            "</select>"
-        )
-    default_model = get_default_model(models)
+        attrs += " disabled"
+        if empty:
+            attrs += " data-empty"
     options = []
+    default_model = "" if reselect or not models else get_default_model(models)
+    if reselect or default_model not in models:
+        missing = "models_no_installed" if empty else "models_unavailable"
+        label = t_local("server_no_model" if models else missing)
+        options.append(f'<option value="" disabled selected>{html.escape(label)}</option>')
     for name in models:
         selected = " selected" if name == default_model else ""
         options.append(f'<option value="{name}"{selected}>{name}</option>')
     return (
-        '<select id="model" name="model" '
+        f'<select id="model" name="model"{attrs} '
         'hx-get="/api/models" hx-trigger="refreshModels" '
         'hx-target="#model" hx-swap="outerHTML">'
         + "".join(options)
@@ -3190,7 +3287,7 @@ def api_models_data(lang: str = Cookie(DEFAULT_LANG)):
     def t_local(key: str):
         return translations.get(key, key)
 
-    return JSONResponse(build_model_manager_payload(t_local))
+    return JSONResponse(build_model_manager_payload(t_local), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/models/pull_status", response_class=JSONResponse)
@@ -3238,6 +3335,8 @@ async def read_embedding_model_name_from_request(request: Request) -> str:
 
 @app.post("/api/models/pull", response_class=JSONResponse)
 async def api_models_pull(request: Request, lang: str = Cookie(DEFAULT_LANG)):
+    if model_apis["answer"]:
+        return JSONResponse({"ok": False, "message": translate("server_model_api_error", lang)}, status_code=403)
     translations = load_translations(lang)
 
     def t_local(key: str):
@@ -3267,6 +3366,8 @@ async def api_models_pull(request: Request, lang: str = Cookie(DEFAULT_LANG)):
 
 @app.post("/api/models/delete", response_class=JSONResponse)
 async def api_models_delete(request: Request, lang: str = Cookie(DEFAULT_LANG)):
+    if model_apis["answer"]:
+        return JSONResponse({"ok": False, "message": translate("server_model_api_error", lang)}, status_code=403)
     translations = load_translations(lang)
 
     def t_local(key: str):
@@ -3318,6 +3419,8 @@ def api_embedding_models_pull_status(lang: str = Cookie(DEFAULT_LANG)):
 
 @app.post("/api/embedding-models/pull", response_class=JSONResponse)
 async def api_embedding_models_pull(request: Request, lang: str = Cookie(DEFAULT_LANG)):
+    if model_apis["embedding"]:
+        return JSONResponse({"ok": False, "message": translate("server_model_api_error", lang)}, status_code=403)
     translations = load_translations(lang)
 
     def t_local(key: str):
@@ -3351,6 +3454,7 @@ def api_history(
     lang: str = Cookie(DEFAULT_LANG),
     session_id: str | None = Cookie(default=None, alias=HISTORY_COOKIE_NAME),
 ):
+    lang = normalize_lang(lang)
     translations = load_translations(lang)
     resolved_session_id = ensure_session_id(session_id)
 
@@ -3378,6 +3482,7 @@ def api_history_clear(
     lang: str = Cookie(DEFAULT_LANG),
     session_id: str | None = Cookie(default=None, alias=HISTORY_COOKIE_NAME),
 ):
+    lang = normalize_lang(lang)
     translations = load_translations(lang)
     resolved_session_id = ensure_session_id(session_id)
     clear_history_entries(resolved_session_id)
@@ -3407,6 +3512,15 @@ def api_reindex(background_tasks: BackgroundTasks):
     return {"status": "reindex started"}
 
 
+class _InvalidDocsPath(ValueError):
+    pass
+
+
+def _folder_error(lang: str) -> JSONResponse:
+    return JSONResponse({"ok": False, "code": "invalid_docs_path",
+                         "message": translate("folder_unavailable", lang)}, status_code=400)
+
+
 def apply_runtime_settings_update(
     payload: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], bool]:
@@ -3414,16 +3528,22 @@ def apply_runtime_settings_update(
     response: dict[str, Any] = {}
     changed = False
 
+    embedding_model_value = str(body.get("embedding_model") or "").strip()
+    if model_apis["embedding"] and embedding_model_value and embedding_model_value != get_embedding_model_name():
+        raise ValueError("The embedding model is configured by the operator.")
+
     docs_path_value = str(body.get("docs_path") or "").strip()
     if docs_path_value:
         current_docs_path = str(get_docs_path_display() or "").strip()
         if docs_path_value != current_docs_path:
-            response["docs_path"] = set_docs_path(docs_path_value)
+            try:
+                response["docs_path"] = set_docs_path(docs_path_value)
+            except (ValueError, OSError):
+                raise _InvalidDocsPath from None
             changed = True
         else:
             response["docs_path"] = current_docs_path
 
-    embedding_model_value = str(body.get("embedding_model") or "").strip()
     if embedding_model_value:
         current_embedding_model = str(get_embedding_model_name() or "").strip()
         if embedding_model_value != current_embedding_model:
@@ -3437,14 +3557,18 @@ def apply_runtime_settings_update(
 
 
 @app.post("/api/docs-path", response_class=JSONResponse)
-def api_docs_path(background_tasks: BackgroundTasks, payload: dict[str, Any] = Body(...)):
+def api_docs_path(background_tasks: BackgroundTasks, payload: dict[str, Any] = Body(...),
+                  lang: str = Cookie(DEFAULT_LANG)):
     raw_path = str((payload or {}).get("docs_path") or "").strip()
     if not raw_path:
         return JSONResponse(
             {"ok": False, "message": "Invalid documents path."},
             status_code=400,
         )
-    result, changed = apply_runtime_settings_update({"docs_path": raw_path})
+    try:
+        result, changed = apply_runtime_settings_update({"docs_path": raw_path})
+    except _InvalidDocsPath:
+        return _folder_error(lang)
     if changed:
         background_tasks.add_task(
             run_reindex_job,
@@ -3526,6 +3650,8 @@ def api_runtime_config(
         )
     try:
         result, changed = apply_runtime_settings_update(body)
+    except _InvalidDocsPath:
+        return _folder_error(lang)
     except ValueError:
         return JSONResponse(
             {"ok": False, "message": t_local("settings_embedding_model_invalid")},
@@ -3587,16 +3713,24 @@ def api_profile_custom_roles():
 
 @app.get("/api/profile/custom-roles/export", response_class=JSONResponse)
 def api_profile_custom_roles_export():
+    profile = get_server_profile()
     payload = {
         "ok": True,
-        "custom_roles": get_server_custom_roles(),
-        "profile": get_server_profile(),
+        "custom_roles": profile["custom_roles"],
+        "profile": profile,
     }
     response = JSONResponse(payload)
     response.headers["Content-Disposition"] = (
         'attachment; filename="localrag-custom-roles.json"'
     )
     return response
+
+
+def _profile_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate profile field")
+    return fields
 
 
 @app.post("/api/profile/custom-roles", response_class=JSONResponse)
@@ -3610,10 +3744,15 @@ async def api_profile_custom_roles_save(
         return translations.get(key, key)
 
     try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    custom_roles = set_server_custom_roles((payload or {}).get("custom_roles"))
+        payload = json.loads(await request.body(), object_pairs_hook=_profile_json_object)
+        if not isinstance(payload, dict):
+            raise ValueError("Expected profile object")
+        custom_roles = await asyncio.to_thread(set_server_custom_roles, payload.get("custom_roles"))
+    except (ValueError, RecursionError):
+        return JSONResponse({"ok": False, "message": t_local("settings_custom_roles_import_invalid")}, status_code=422)
+    except (OSError, RuntimeError):
+        logging.error("Failed to save server profile")
+        return JSONResponse({"ok": False, "message": t_local("server_request_failed")}, status_code=500)
     return JSONResponse(
         {
             "ok": True,
@@ -3656,6 +3795,8 @@ async def api_lang_switch(request: Request):
         payload_lang = form.get("lang") or request.query_params.get("lang")
 
     target_lang = payload_lang if payload_lang in LANGS else DEFAULT_LANG
+    if server_settings.mode != "web":
+        return await asyncio.to_thread(server_query_page, request, target_lang, fragment=True)
     translations = load_translations(target_lang)
     session_id = ensure_session_id(request.cookies.get(HISTORY_COOKIE_NAME))
 
@@ -3669,7 +3810,10 @@ async def api_lang_switch(request: Request):
             {
             "request": request,
             "lang": target_lang,
+            "html_lang": SEO_LOCALE_META[target_lang]["html_lang"],
             "t": t_local,
+            "top_k": server_default_top_k(),
+            "max_top_k": server_settings.max_top_k,
             "index_status_code": get_index_status_meta()[0],
             "app_meta": get_app_meta(),
                 "role_prompt_defaults_by_lang": get_all_role_prompt_defaults(),
@@ -3708,10 +3852,17 @@ async def api_lang_switch(request: Request):
         )
 
 
+server_runtime = ServerRuntime(server_settings, sys.modules[__name__])
+install_api(app, server_runtime)
+app.add_middleware(ServerBoundary, settings=server_settings, keys=server_keys,
+                   normalize_request_id=normalize_correlation_id, on_rejection=record_http_outcome)
+
+
 if __name__ == "__main__":
     uvicorn.run(
-        "main:app",
-        host="0.0.0.0",
+        app,
+        host=os.environ.get("LOCALRAG_HOST", "127.0.0.1"),
         port=int(os.environ.get("PORT", "7860")),
-        reload=True,
+        reload=False,
+        workers=1,
     )

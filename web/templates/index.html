@@ -24,9 +24,15 @@
     <script type="application/ld+json">{{ seo.schema | tojson }}</script>
     <script src="{{ static_url('js/htmx.min.js') }}" defer></script>
     <script src="{{ static_url('js/alert.js') }}" defer></script>
+    <script src="{{ static_url('js/sources.js') }}" defer></script>
+    <script src="{{ static_url('js/ask-time.js') }}" defer></script>
     <script src="{{ static_url('js/main.js') }}" defer></script>
 </head>
 <body data-loading-message="{{ t('loading_generic') }}" data-response-stale-message="{{ t('response_stale') }}" data-current-lang="{{ lang }}" data-dir="{{ 'rtl' if lang == 'he' else 'ltr' }}"{% if lang == 'he' %} class="rtl"{% endif %}>
+    <div id="alert-block" aria-live="polite"></div>
+    <div id="global-loader" class="loader-bar" hidden aria-hidden="true">
+        <span class="loader-bar-line" aria-hidden="true"></span>
+    </div>
     {% include "main_content.html" %}
 </body>
 </html>

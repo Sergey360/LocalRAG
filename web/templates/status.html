@@ -1,0 +1,23 @@
+<div class="status-card" id="status-card" data-status-code="{{ code }}"
+     {% if swap %}hx-swap-oob="outerHTML"{% endif %}
+     hx-get="/api/status" hx-trigger="refreshStatus" hx-target="this" hx-swap="outerHTML"
+     hx-sync="#documents-panel:drop">
+    <div class="status-meta">
+        <div class="index-summary">
+            <strong class="index-state">{{ status_text }}</strong>
+            <span class="index-count" aria-hidden="true">{{ t('index_files') }} <bdi>{{ file_count }}</bdi></span>
+        </div>
+        <span class="visually-hidden">{{ t('folder_with_one') if file_count == 1 else t('folder_with_count').format(count=file_count) }}</span>
+        <code class="docs-path" dir="ltr">{{ docs_path }}</code>
+        {% if progress is not none %}
+        <div class="status-progress">
+            <progress class="status-progress-bar" max="100" value="{{ progress }}" aria-label="{{ t('status_indexing') }}"></progress>
+            <bdi class="status-progress-value" dir="ltr">{{ progress }}%</bdi>
+        </div>
+        {% endif %}
+    </div>
+    {% if can_reindex %}
+    <button id="reindex-btn" type="button" class="outline" data-started="{{ t('reindex_started') }}"
+            hx-post="/api/reindex" hx-target="this" hx-disabled-elt="this" hx-swap="none">{{ t('index_refresh') }}</button>
+    {% endif %}
+</div>

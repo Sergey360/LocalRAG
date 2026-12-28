@@ -1,0 +1,6 @@
+<select id="language-switch" name="lang" aria-label="{{ t('language_selector') }}"
+        hx-post="/api/lang_switch" hx-target="#app" hx-swap="outerHTML settle:0ms" hx-sync="#app:drop">
+    {% for code, name in [('en','English'), ('ru','Русский'), ('nl','Nederlands'), ('zh','中文'), ('he','עברית')] %}
+    <option lang="{{ code }}" value="{{ code }}"{% if code == lang %} selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+</select>

@@ -61,17 +61,19 @@ def _overrides_css() -> str:
     )
 
 
-def create_interface(binder=None):
+def interface_css() -> str:
     css_text = (
         (STATIC_DIR / "style.css").read_text(encoding="utf-8")
         if (STATIC_DIR / "style.css").exists()
         else ""
     )
-    css_text += "\n/* overrides: header + flags */\n" + _overrides_css()
+    return css_text + "\n/* overrides: header + flags */\n" + _overrides_css()
 
+
+def create_interface(binder=None):
     logo_src = _data_uri_from_file(STATIC_DIR / "LocalRAG-logo-s.png", "image/png")
 
-    with gr.Blocks(css=css_text, title="LocalRAG") as demo:
+    with gr.Blocks(title="LocalRAG") as demo:
         gr.HTML("<div id='app'></div>")
         controls: dict[str, gr.Component] = {}
 

@@ -1,0 +1,19 @@
+# NVIDIA workstation: keep the CPU image for search and give Ollama the GPU.
+# The desktop already manages CPU and memory for the whole Docker engine.
+services:
+  ollama:
+    # Keep weights available while the reader checks sources between questions.
+    environment:
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:-30m}"
+    cpus: !reset null
+    mem_limit: !reset null
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  localrag:
+    cpus: !reset null
+    mem_limit: !reset null

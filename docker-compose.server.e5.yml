@@ -1,0 +1,14 @@
+# Use only the cached E5 repository. Keep the rest of HF_HOME private.
+services:
+  localrag:
+    environment:
+      EMBED_MODEL: intfloat/multilingual-e5-large
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - type: bind
+        source: ${LOCALRAG_E5_CACHE:?Set LOCALRAG_E5_CACHE to the models--intfloat--multilingual-e5-large folder}
+        target: /data/hf_cache/hub/models--intfloat--multilingual-e5-large
+        read_only: true
+        bind:
+          create_host_path: false

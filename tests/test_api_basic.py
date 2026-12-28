@@ -77,7 +77,7 @@ def test_index_page():
     assert 'app-footer-runtime' in resp.text
     assert 'https://github.com/Sergey360' in resp.text
     assert 'https://github.com/Sergey360/LocalRAG' in resp.text
-    assert 'hx-sync="this:replace"' in resp.text
+    assert 'hx-sync="#app:drop"' in resp.text
     assert resp.text.index('id="settings-embedding-card"') < resp.text.index('id="settings-models-card"')
     assert resp.text.index('id="settings-models-card"') < resp.text.index('id="settings-role-images-card"')
     assert resp.text.index('id="settings-custom-roles-card"') < resp.text.index('id="settings-role-images-card"')

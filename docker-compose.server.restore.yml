@@ -1,0 +1,17 @@
+# Use last, with the original project and a verified local image ID.
+# Prepare BOTH volumes from the same trusted backup before creating the service.
+services:
+  localrag:
+    image: ${LOCALRAG_RESTORE_IMAGE_ID:?Set LOCALRAG_RESTORE_IMAGE_ID to the saved local server image ID}
+    build: !reset null
+    pull_policy: never
+    restart: "no"
+
+# Keep the service mounts and replace only the storage they refer to.
+volumes:
+  vectorstore:
+    external: true
+    name: "${COMPOSE_PROJECT_NAME}_restore_${LOCALRAG_RESTORE_SET:?Set LOCALRAG_RESTORE_SET to the prepared backup ID}_vectorstore"
+  profile:
+    external: true
+    name: "${COMPOSE_PROJECT_NAME}_restore_${LOCALRAG_RESTORE_SET:?Set LOCALRAG_RESTORE_SET to the prepared backup ID}_profile"
